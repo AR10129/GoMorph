@@ -1,92 +1,20 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useDropzone } from 'react-dropzone';
+import { FileRejection, useDropzone } from 'react-dropzone';
 import { Upload, File, X, ArrowRight, Check, Loader2, Download, AlertCircle } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
 import { api, Job } from '../../lib/api';
+import { getOutputFormats, MAX_FILE_SIZE_MB } from '../../lib/formats';
+import { formatSize } from '../../lib/utils';
+
+const POLL_INTERVAL_MS = 2000;
+const MAX_POLL_FAILURES = 5;
 
 interface UploadedFile {
   file: File;
   id: string;
 }
-
-const outputFormatsByCategory: Record<string, string[]> = {
-  image: ['png', 'jpg', 'webp', 'gif', 'svg'],
-  video: ['mp4', 'avi', 'mov', 'mkv', 'webm'],
-  audio: ['mp3', 'wav', 'flac', 'aac', 'ogg'],
-  document: ['pdf', 'docx', 'txt', 'rtf', 'odt'],
-  archive: ['zip', 'rar', '7z', 'tar', 'gzip'],
-  default: ['pdf', 'png', 'jpg', 'mp3', 'mp4'],
-};
-
-const mimeCategoryMap: Record<string, keyof typeof outputFormatsByCategory> = {
-  // Images
-  'image/png': 'image',
-  'image/jpeg': 'image',
-  'image/webp': 'image',
-  'image/gif': 'image',
-  'image/svg+xml': 'image',
-
-  // Videos
-  'video/mp4': 'video',
-  'video/x-msvideo': 'video',
-  'video/quicktime': 'video',
-  'video/x-matroska': 'video',
-  'video/webm': 'video',
-
-  // Audio
-  'audio/mpeg': 'audio',
-  'audio/wav': 'audio',
-  'audio/flac': 'audio',
-  'audio/aac': 'audio',
-  'audio/ogg': 'audio',
-
-  // Documents
-  'application/pdf': 'document',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
-  'text/plain': 'document',
-  'application/rtf': 'document',
-  'application/vnd.oasis.opendocument.text': 'document',
-
-  // Archives
-  'application/zip': 'archive',
-  'application/x-rar-compressed': 'archive',
-  'application/vnd.rar': 'archive',
-  'application/x-7z-compressed': 'archive',
-  'application/x-tar': 'archive',
-  'application/gzip': 'archive',
-};
-
-const extCategoryMap: Record<string, keyof typeof outputFormatsByCategory> = {
-  png: 'image',
-  jpg: 'image',
-  webp: 'image',
-  gif: 'image',
-  svg: 'image',
-  mp4: 'video',
-  avi: 'video',
-  mov: 'video',
-  mkv: 'video',
-  webm: 'video',
-  mp3: 'audio',
-  wav: 'audio',
-  flac: 'audio',
-  aac: 'audio',
-  ogg: 'audio',
-  pdf: 'document',
-  docx: 'document',
-  txt: 'document',
-  rtf: 'document',
-  odt: 'document',
-  zip: 'archive',
-  rar: 'archive',
-  '7z': 'archive',
-  tar: 'archive',
-  gzip: 'archive',
-};
 
 type ConversionState = 'idle' | 'uploading' | 'converting' | 'complete' | 'error';
 
@@ -97,94 +25,8 @@ export function ConversionWorkspace() {
   const [error, setError] = useState('');
   const [currentJob, setCurrentJob] = useState<Job | null>(null);
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    // For simplicity, only allow one file at a time (matching backend)
-    if (acceptedFiles.length > 0) {
-      const file = acceptedFiles[0];
-      setUploadedFiles([{
-        file,
-        id: Math.random().toString(36).substr(2, 9),
-      }]);
-      setConversionState('idle');
-      setError('');
-      setCurrentJob(null);
-    }
-  }, []);
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    multiple: false,
-    maxSize: 30 * 1024 * 1024, // 30MB limit
-  });
-
-  const removeFile = (id: string) => {
-    setUploadedFiles([]);
-    setSelectedFormat('');
-    setConversionState('idle');
-    setError('');
-    setCurrentJob(null);
-  };
-
-  const getAvailableFormats = () => {
-    if (uploadedFiles.length === 0) return outputFormatsByCategory.default;
-    const firstFile = uploadedFiles[0].file;
-    const ext = firstFile.name.split('.').pop()?.toLowerCase() || '';
-    const category = mimeCategoryMap[firstFile.type] || extCategoryMap[ext] || 'default';
-    return outputFormatsByCategory[category] || outputFormatsByCategory.default;
-  };
-
-  const handleConvert = async () => {
-    if (!selectedFormat || uploadedFiles.length === 0) return;
-    
-    const file = uploadedFiles[0].file;
-    setConversionState('uploading');
-    setError('');
-
-    try {
-      const job = await api.uploadFile(file, selectedFormat);
-      setCurrentJob(job);
-      setConversionState('converting');
-      
-      // Poll for job status
-      pollJobStatus(job.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
-      setConversionState('error');
-    }
-  };
-
-  const pollJobStatus = async (jobId: string) => {
-    const interval = setInterval(async () => {
-      try {
-        const job = await api.getJob(jobId);
-        setCurrentJob(job);
-
-        if (job.status === 'completed') {
-          clearInterval(interval);
-          setConversionState('complete');
-        } else if (job.status === 'failed') {
-          clearInterval(interval);
-          setConversionState('error');
-          setError(job.error_message || 'Conversion failed');
-        }
-      } catch (err) {
-        clearInterval(interval);
-        setConversionState('error');
-        setError('Failed to fetch job status');
-      }
-    }, 2000); // Poll every 2 seconds
-  };
-
-  const handleDownload = async () => {
-    if (!currentJob) return;
-
-    try {
-      const { download_url } = await api.getDownloadUrl(currentJob.id);
-      window.open(download_url, '_blank');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Download failed');
-    }
-  };
+  const isBusy = conversionState === 'uploading' || conversionState === 'converting';
+  const availableFormats = uploadedFiles.length > 0 ? getOutputFormats(uploadedFiles[0].file.name) : [];
 
   const resetWorkspace = () => {
     setUploadedFiles([]);
@@ -194,6 +36,115 @@ export function ConversionWorkspace() {
     setCurrentJob(null);
   };
 
+  const onDrop = useCallback((acceptedFiles: File[], rejections: FileRejection[]) => {
+    if (rejections.length > 0) {
+      const code = rejections[0].errors[0]?.code;
+      setError(
+        code === 'file-too-large'
+          ? `That file is larger than ${MAX_FILE_SIZE_MB} MB.`
+          : code === 'too-many-files'
+            ? 'Please convert one file at a time.'
+            : 'That file could not be added.'
+      );
+      return;
+    }
+
+    const file = acceptedFiles[0];
+    if (!file) return;
+    if (getOutputFormats(file.name).length === 0) {
+      setError(`"${file.name}" is not a supported file type.`);
+      return;
+    }
+
+    setUploadedFiles([{ file, id: crypto.randomUUID() }]);
+    setSelectedFormat('');
+    setConversionState('idle');
+    setError('');
+    setCurrentJob(null);
+  }, []);
+
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    multiple: false,
+    disabled: isBusy,
+    maxSize: MAX_FILE_SIZE_MB * 1024 * 1024,
+  });
+
+  const handleConvert = async () => {
+    if (!selectedFormat || uploadedFiles.length === 0) return;
+
+    setConversionState('uploading');
+    setError('');
+    setCurrentJob(null);
+
+    try {
+      const job = await api.uploadFile(uploadedFiles[0].file, selectedFormat);
+      setCurrentJob(job);
+      setConversionState('converting');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+      setConversionState('error');
+    }
+  };
+
+  // Poll the job while it is converting
+  const jobId = currentJob?.id;
+  useEffect(() => {
+    if (conversionState !== 'converting' || !jobId) return;
+
+    let isActive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+
+    const poll = async () => {
+      try {
+        const job = await api.getJob(jobId);
+        if (!isActive) return;
+        failures = 0;
+        setCurrentJob(job);
+
+        if (job.status === 'completed') {
+          setConversionState('complete');
+          return;
+        }
+        if (job.status === 'failed') {
+          setError(job.error_message || 'Conversion failed');
+          setConversionState('error');
+          return;
+        }
+      } catch (err) {
+        if (!isActive) return;
+        // The job keeps running on the server, so ride out short network problems
+        failures += 1;
+        if (failures >= MAX_POLL_FAILURES) {
+          setError(err instanceof Error ? err.message : 'Failed to fetch job status');
+          setConversionState('error');
+          return;
+        }
+      }
+      timer = setTimeout(poll, POLL_INTERVAL_MS);
+    };
+
+    timer = setTimeout(poll, POLL_INTERVAL_MS);
+    return () => {
+      isActive = false;
+      clearTimeout(timer);
+    };
+  }, [conversionState, jobId]);
+
+  const handleDownload = async () => {
+    if (!currentJob) return;
+
+    setError('');
+    try {
+      const { download_url } = await api.getDownloadUrl(currentJob.id);
+      // The URL is served as an attachment, so this downloads without leaving the page
+      window.location.assign(download_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Download failed');
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -201,7 +152,7 @@ export function ConversionWorkspace() {
       transition={{ duration: 0.6, delay: 0.3 }}
       className="premium-card-elevated p-8 rounded-2xl flex-1"
     >
-      <h2 className="text-xl font-semibold mb-6">Convert Your Files</h2>
+      <h2 className="text-xl font-semibold mb-6">Convert Your File</h2>
 
       {/* Error Message */}
       {error && (
@@ -228,10 +179,10 @@ export function ConversionWorkspace() {
             <Upload className="w-8 h-8 text-primary" />
           </div>
           <p className="text-foreground font-medium text-lg mb-2">
-            {isDragActive ? 'Drop your files here' : 'Drag & drop files here'}
+            {isDragActive ? 'Drop your file here' : 'Drag & drop a file here'}
           </p>
           <p className="text-sm text-muted-foreground">
-            or <span className="text-primary font-medium">browse</span> to select files
+            or <span className="text-primary font-medium">browse</span> to select a file (up to {MAX_FILE_SIZE_MB} MB)
           </p>
         </div>
       </div>
@@ -262,16 +213,19 @@ export function ConversionWorkspace() {
                       {item.file.name}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {(item.file.size / 1024 / 1024).toFixed(2)} MB
+                      {formatSize(item.file.size)}
                     </span>
                   </div>
                 </div>
-                <button
-                  onClick={() => removeFile(item.id)}
-                  className="p-2 hover:bg-secondary rounded-lg transition-colors"
-                >
-                  <X className="w-4 h-4 text-muted-foreground" />
-                </button>
+                {!isBusy && (
+                  <button
+                    onClick={resetWorkspace}
+                    aria-label="Remove file"
+                    className="p-2 hover:bg-secondary rounded-lg transition-colors"
+                  >
+                    <X className="w-4 h-4 text-muted-foreground" />
+                  </button>
+                )}
               </motion.div>
             ))}
           </motion.div>
@@ -279,7 +233,7 @@ export function ConversionWorkspace() {
       </AnimatePresence>
 
       {/* Format Selection */}
-      {uploadedFiles.length > 0 && conversionState === 'idle' && (
+      {uploadedFiles.length > 0 && (conversionState === 'idle' || conversionState === 'error') && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -294,7 +248,7 @@ export function ConversionWorkspace() {
                 <SelectValue placeholder="Select format" />
               </SelectTrigger>
               <SelectContent className="bg-popover border-border">
-                {getAvailableFormats().map((format) => (
+                {availableFormats.map((format) => (
                   <SelectItem key={format} value={format}>
                     {format.toUpperCase()}
                   </SelectItem>
@@ -309,14 +263,14 @@ export function ConversionWorkspace() {
             disabled={!selectedFormat}
             className="w-full h-12 px-8 btn-premium glow-primary"
           >
-            Convert Now
+            {conversionState === 'error' ? 'Try Again' : 'Convert Now'}
             <ArrowRight className="ml-2 w-4 h-4" />
           </Button>
         </motion.div>
       )}
 
       {/* Uploading/Converting State */}
-      {(conversionState === 'uploading' || conversionState === 'converting') && (
+      {isBusy && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -329,15 +283,15 @@ export function ConversionWorkspace() {
                 {conversionState === 'uploading' ? 'Uploading...' : 'Converting...'}
               </span>
             </div>
-            <span className="text-sm font-semibold text-primary">
-              {currentJob?.status || 'Processing'}
-            </span>
+            {currentJob?.status === 'queued' && (
+              <span className="text-sm font-semibold text-primary">Waiting in queue</span>
+            )}
           </div>
           <div className="progress-bar h-2 rounded-full overflow-hidden">
             <motion.div
               className="progress-bar-fill"
               initial={{ width: 0 }}
-              animate={{ width: conversionState === 'converting' ? '75%' : '100%' }}
+              animate={{ width: conversionState === 'uploading' ? '35%' : '75%' }}
               transition={{ duration: 0.5 }}
             />
           </div>

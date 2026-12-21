@@ -13,7 +13,7 @@ const categories = [
   { 
     id: 'documents' as const,
     name: 'Document Conversion', 
-    description: 'Transform documents between formats while preserving formatting and layout.',
+    description: 'Convert documents between formats while keeping their formatting.',
     formats: 'PDF, DOCX, TXT, RTF, ODT',
   },
   { 
@@ -25,20 +25,20 @@ const categories = [
   { 
     id: 'images' as const,
     name: 'Image Conversion', 
-    description: 'Transform images with precise quality control and format optimization.',
-    formats: 'PNG, JPG, WEBP, GIF, SVG',
+    description: 'Convert images between formats, or turn them into a PDF. SVG files can be converted from, not to.',
+    formats: 'PNG, JPG, WEBP, GIF, SVG, PDF',
   },
   { 
     id: 'video' as const,
     name: 'Video Conversion', 
-    description: 'Convert videos for any platform with customizable compression settings.',
+    description: 'Convert videos into formats that play on any platform.',
     formats: 'MP4, AVI, MOV, MKV, WEBM',
   },
   { 
     id: 'archives' as const,
     name: 'Archive Conversion', 
-    description: 'Compress and extract archives with support for all major formats.',
-    formats: 'ZIP, RAR, 7Z, TAR, GZIP',
+    description: 'Repack archives into another format. RAR files can be converted from, not to.',
+    formats: 'ZIP, RAR, 7Z, TAR, TAR.GZ',
   },
 ];
 
@@ -213,7 +213,7 @@ export function HeroSection({ onGetStarted }: HeroSectionProps) {
               className="flex gap-12 pt-8"
             >
               {[
-                { value: '15+', label: 'Formats' },
+                { value: '25+', label: 'Formats' },
                 { value: 'Free', label: 'Forever' },
                 { value: 'Fast', label: 'Conversion' },
               ].map((stat, i) => (

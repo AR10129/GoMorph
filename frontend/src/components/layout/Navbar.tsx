@@ -66,20 +66,23 @@ export function Navbar({ onGetStarted, onSignIn, isLoggedIn }: NavbarProps) {
           </div>
 
           {/* Mobile menu button */}
-          <button
-            className="md:hidden p-2 hover:bg-secondary/50 rounded-lg transition-colors"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          >
-            {mobileMenuOpen ? (
-              <X className="w-5 h-5" />
-            ) : (
-              <Menu className="w-5 h-5" />
-            )}
-          </button>
+          {!isLoggedIn && (
+            <button
+              aria-label="Menu"
+              className="md:hidden p-2 hover:bg-secondary/50 rounded-lg transition-colors"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            >
+              {mobileMenuOpen ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <Menu className="w-5 h-5" />
+              )}
+            </button>
+          )}
         </div>
 
         {/* Mobile menu */}
-        {mobileMenuOpen && (
+        {mobileMenuOpen && !isLoggedIn && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}

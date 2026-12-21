@@ -42,36 +42,34 @@ export interface ConversionHistory {
   created_at: string;
 }
 
+export interface HistoryStats {
+  total_conversions: number;
+  total_data_size_mb: number;
+  format_breakdown: Record<string, number>;
+  recent_activity: {
+    id: string;
+    input_format: string;
+    output_format: string;
+    converted_at: string;
+    status: string;
+  }[];
+}
+
+export class ApiError extends Error {
+  /** HTTP status, or 0 if the server could not be reached. */
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 class ApiService {
-  private baseURL: string;
-  private token: string | null;
+  private token: string | null = localStorage.getItem('token');
 
-  constructor() {
-    this.baseURL = API_BASE_URL;
-    this.token = localStorage.getItem('token');
-  }
-
-  private getHeaders(): HeadersInit {
-    const headers: HeadersInit = {
-      'Content-Type': 'application/json',
-    };
-
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-
-    return headers;
-  }
-
-  private getMultipartHeaders(): HeadersInit {
-    const headers: HeadersInit = {};
-
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-
-    return headers;
-  }
+  /** Called when the server rejects a stored session. */
+  onSessionExpired: () => void = () => {};
 
   setToken(token: string) {
     this.token = token;
@@ -83,182 +81,92 @@ class ApiService {
     localStorage.removeItem('token');
   }
 
-  getToken(): string | null {
-    return this.token;
+  private async request<T>(path: string, fallbackError: string, options: RequestInit = {}): Promise<T> {
+    const headers = new Headers(options.headers);
+    // For FormData the browser has to set the content type itself
+    if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
+    const token = this.token;
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+    } catch {
+      throw new ApiError("Can't reach the server. It may be starting up, please try again in a minute.", 0);
+    }
+
+    // Proxies and hosts answer with HTML when the backend is down
+    const data = await response.json().catch(() => null);
+
+    if (response.ok && data) return data as T;
+
+    if (response.status === 401 && token && !path.startsWith('/auth/login')) {
+      this.onSessionExpired();
+      throw new ApiError('Your session has expired, please sign in again.', 401);
+    }
+    throw new ApiError(data?.error || fallbackError, response.status);
   }
 
-  // Auth APIs
-  async register(username: string, email: string, password: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseURL}/auth/register`, {
+  /** Wakes a sleeping server early, so it's ready by the time it's needed. */
+  wake() {
+    fetch(`${API_BASE_URL.replace(/\/api\/?$/, '')}/health`).catch(() => {});
+  }
+
+  // Auth
+  register(username: string, email: string, password: string) {
+    return this.request<{ message: string }>('/auth/register', 'Registration failed', {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify({ username, email, password }),
     });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Registration failed');
-    }
-
-    return response.json();
   }
 
-  async login(email: string, password: string): Promise<LoginResponse> {
-    const response = await fetch(`${this.baseURL}/auth/login`, {
+  login(email: string, password: string) {
+    return this.request<LoginResponse>('/auth/login', 'Login failed', {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify({ email, password }),
     });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Login failed');
-    }
-
-    const data = await response.json();
-    this.setToken(data.token);
-    return data;
   }
 
-  async getProfile(): Promise<{ user_id: string; username: string; email: string }> {
-    const response = await fetch(`${this.baseURL}/auth/profile`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch profile');
-    }
-
-    return response.json();
-  }
-
-  // File Upload
-  async uploadFile(
-    file: File,
-    outputFormat: string
-  ): Promise<Job> {
+  // Conversion
+  async uploadFile(file: File, outputFormat: string): Promise<Job> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('output_format', outputFormat);
 
-    const response = await fetch(`${this.baseURL}/upload`, {
+    const data = await this.request<{ job: Job }>('/upload', 'Upload failed', {
       method: 'POST',
-      headers: this.getMultipartHeaders(),
       body: formData,
     });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Upload failed');
-    }
-
-    const data = await response.json();
     return data.job;
   }
 
-  // Jobs
-  async getJobs(): Promise<{ jobs: Job[] }> {
-    const response = await fetch(`${this.baseURL}/jobs`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch jobs');
-    }
-
-    return response.json();
+  getJob(jobId: string) {
+    return this.request<Job>(`/jobs/${jobId}`, 'Failed to fetch job status');
   }
 
-  async getJob(jobId: string): Promise<Job> {
-    const response = await fetch(`${this.baseURL}/jobs/${jobId}`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch job');
-    }
-
-    const data = await response.json();
-    return data as Job;
-  }
-
-  // Download
-  async getDownloadUrl(jobId: string): Promise<{ download_url: string; expires_in: number }> {
-    const response = await fetch(`${this.baseURL}/download/${jobId}`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to get download URL');
-    }
-
-    return response.json();
+  getDownloadUrl(jobId: string) {
+    return this.request<{ download_url: string; expires_in: number }>(
+      `/download/${jobId}`,
+      'Failed to get download URL'
+    );
   }
 
   // History
-  async getHistory(filters?: {
-    limit?: number;
-    offset?: number;
-    status?: string;
-    format?: string;
-    from_date?: string;
-    to_date?: string;
-  }): Promise<{ history: ConversionHistory[]; total_count: number; limit: number; offset: number }> {
-    const params = new URLSearchParams();
-    if (filters?.limit !== undefined) params.append('limit', filters.limit.toString());
-    if (filters?.offset !== undefined) params.append('offset', filters.offset.toString());
-    if (filters?.status) params.append('status', filters.status);
-    if (filters?.format) params.append('format', filters.format);
-    if (filters?.from_date) params.append('from_date', filters.from_date);
-    if (filters?.to_date) params.append('to_date', filters.to_date);
-
-    const response = await fetch(`${this.baseURL}/history?${params}`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch history');
-    }
-
-    return response.json();
+  getHistory({ limit, offset, status }: { limit: number; offset: number; status?: string }) {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (status) params.set('status', status);
+    return this.request<{ history: ConversionHistory[]; total_count: number }>(
+      `/history?${params}`,
+      'Failed to fetch history'
+    );
   }
 
-  async deleteHistory(id: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseURL}/history/${id}`, {
-      method: 'DELETE',
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to delete history');
-    }
-
-    return response.json();
+  deleteHistory(id: string) {
+    return this.request<{ message: string }>(`/history/${id}`, 'Failed to delete history', { method: 'DELETE' });
   }
 
-  async getHistoryStats(): Promise<{
-    total_conversions: number;
-    total_data_size_mb: number;
-    format_breakdown: Record<string, number>;
-    recent_activity: {
-      id: string;
-      input_format: string;
-      output_format: string;
-      converted_at: string;
-      status: string;
-    }[];
-  }> {
-    const response = await fetch(`${this.baseURL}/history/stats`, {
-      headers: this.getHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch history stats');
-    }
-
-    return response.json();
+  getHistoryStats() {
+    return this.request<HistoryStats>('/history/stats', 'Failed to fetch history stats');
   }
 }
 

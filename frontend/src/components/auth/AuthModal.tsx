@@ -49,7 +49,7 @@ export function AuthModal({ isOpen, onClose, onSuccess, initialMode = 'signup' }
       
       // Update context state with username from response
       const username = response.user?.username || formData.username;
-      login(formData.email, username, response.token);
+      login(response.user?.email || formData.email, username, response.token);
       
       onSuccess(formData.email);
       setFormData({ username: '', email: '', password: '' });
@@ -97,6 +97,7 @@ export function AuthModal({ isOpen, onClose, onSuccess, initialMode = 'signup' }
             {/* Close button */}
             <button
               onClick={onClose}
+              aria-label="Close"
               className="absolute top-4 right-4 p-2 hover:bg-secondary/80 rounded-lg transition-colors z-10"
             >
               <X className="w-5 h-5 text-muted-foreground" />
@@ -142,6 +143,9 @@ export function AuthModal({ isOpen, onClose, onSuccess, initialMode = 'signup' }
                       onChange={handleInputChange}
                       className="pl-11 h-12 bg-secondary/50 border-border focus:border-primary"
                       required
+                      minLength={3}
+                      maxLength={50}
+                      autoComplete="username"
                     />
                   </div>
                 )}
@@ -169,7 +173,9 @@ export function AuthModal({ isOpen, onClose, onSuccess, initialMode = 'signup' }
                     onChange={handleInputChange}
                     className="pl-11 h-12 bg-secondary/50 border-border focus:border-primary"
                     required
-                    minLength={8}
+                    minLength={isSignUp ? 8 : undefined}
+                    maxLength={72}
+                    autoComplete={isSignUp ? 'new-password' : 'current-password'}
                   />
                 </div>
 

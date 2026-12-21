@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { api } from '../lib/api';
 
 interface AuthContextType {
   isLoggedIn: boolean;
@@ -19,23 +20,15 @@ const defaultValue: AuthContextType = {
 const AuthContext = createContext<AuthContextType>(defaultValue);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [userEmail, setUserEmail] = useState('');
-  const [username, setUsername] = useState('');
-
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    const email = localStorage.getItem('userEmail');
-    const storedUsername = localStorage.getItem('username');
-    if (token && email) {
-      setIsLoggedIn(true);
-      setUserEmail(email);
-      setUsername(storedUsername || '');
-    }
-  }, []);
+  // Read the stored session right away: pages redirect if the first render is logged out
+  const [isLoggedIn, setIsLoggedIn] = useState(
+    () => !!localStorage.getItem('token') && !!localStorage.getItem('userEmail')
+  );
+  const [userEmail, setUserEmail] = useState(() => localStorage.getItem('userEmail') || '');
+  const [username, setUsername] = useState(() => localStorage.getItem('username') || '');
 
   const login = (email: string, username: string, token: string) => {
-    localStorage.setItem('token', token);
+    api.setToken(token);
     localStorage.setItem('userEmail', email);
     localStorage.setItem('username', username);
     setIsLoggedIn(true);
@@ -44,13 +37,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
+    api.clearToken();
     localStorage.removeItem('userEmail');
     localStorage.removeItem('username');
     setIsLoggedIn(false);
     setUserEmail('');
     setUsername('');
   };
+
+  useEffect(() => {
+    api.onSessionExpired = logout;
+    api.wake();
+  }, []);
 
   const value: AuthContextType = {
     isLoggedIn,

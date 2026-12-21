@@ -18,7 +18,8 @@ import {
   TableHeader,
   TableRow,
 } from '../components/ui/table';
-import { api, ConversionHistory } from '../lib/api';
+import { api, ConversionHistory, HistoryStats } from '../lib/api';
+import { formatSize } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { ChevronDown, User } from 'lucide-react';
 
@@ -37,19 +38,6 @@ const statusVariant = (status: string) => {
   }
 };
 
-type HistoryStats = {
-  total_conversions: number;
-  total_data_size_mb: number;
-  format_breakdown: Record<string, number>;
-  recent_activity: {
-    id: string;
-    input_format: string;
-    output_format: string;
-    converted_at: string;
-    status: string;
-  }[];
-};
-
 const History = () => {
   const navigate = useNavigate();
   const { isLoggedIn, logout, userEmail, username } = useAuth();
@@ -59,7 +47,8 @@ const History = () => {
   const [offset, setOffset] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed' | 'processing' | 'queued'>('all');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed'>('all');
 
   const totalPages = useMemo(() => Math.max(1, Math.ceil(totalCount / PAGE_SIZE)), [totalCount]);
   const currentPage = useMemo(() => Math.floor(offset / PAGE_SIZE) + 1, [offset]);
@@ -95,7 +84,7 @@ const History = () => {
     return () => {
       isActive = false;
     };
-  }, [isLoggedIn, navigate, offset, statusFilter]);
+  }, [isLoggedIn, navigate, offset, statusFilter, refreshKey]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -112,13 +101,16 @@ const History = () => {
     return () => {
       isActive = false;
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, offset, refreshKey]);
 
   const handleDelete = async (id: string) => {
     try {
       await api.deleteHistory(id);
-      setHistory(prev => prev.filter(item => item.id !== id));
-      setTotalCount(prev => Math.max(0, prev - 1));
+      if (history.length === 1 && offset > 0) {
+        setOffset(offset - PAGE_SIZE); // that was the last entry on this page
+      } else {
+        setRefreshKey(prev => prev + 1);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete entry');
     }
@@ -176,7 +168,7 @@ const History = () => {
               <div className="relative">
                 <p className="text-xs uppercase tracking-widest text-muted-foreground">Data Processed</p>
                 <p className="text-3xl font-semibold mt-2">
-                  {stats ? `${stats.total_data_size_mb.toFixed(2)} MB` : '—'}
+                  {stats ? formatSize(Math.round(stats.total_data_size_mb * 1024 * 1024)) : '—'}
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">Across all conversions</p>
               </div>
@@ -192,7 +184,7 @@ const History = () => {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="w-48">
-                    {(['all', 'completed', 'failed', 'processing', 'queued'] as const).map(status => (
+                    {(['all', 'completed', 'failed'] as const).map(status => (
                       <DropdownMenuItem
                         key={status}
                         onClick={() => {
@@ -243,7 +235,7 @@ const History = () => {
                         <Badge variant={statusVariant(item.status)}>{item.status}</Badge>
                       </TableCell>
                       <TableCell>
-                        {item.file_size_bytes ? `${(item.file_size_bytes / (1024 * 1024)).toFixed(2)} MB` : '—'}
+                        {item.file_size_bytes ? formatSize(item.file_size_bytes) : '—'}
                       </TableCell>
                       <TableCell>
                         {item.converted_at ? new Date(item.converted_at).toLocaleString() : '—'}
