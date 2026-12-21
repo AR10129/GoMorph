@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/database"
@@ -20,6 +22,18 @@ func NewDownloadHandler(s3Storage *storage.S3Storage) *DownloadHandler {
 	return &DownloadHandler{
 		storage: s3Storage,
 	}
+}
+
+// downloadName is the uploaded filename with the extension of the new format
+func downloadName(job *models.Job) string {
+	name := strings.TrimSuffix(job.OriginalFilename, filepath.Ext(job.OriginalFilename))
+	if strings.EqualFold(filepath.Ext(name), ".tar") { // .tar.gz
+		name = strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	if name == "" {
+		name = "converted"
+	}
+	return name + "." + job.OutputFormat
 }
 
 // Download godoc
@@ -57,7 +71,7 @@ func (h *DownloadHandler) Download(c *gin.Context) {
 	}
 
 	// Generate presigned URL (valid for 1 hour)
-	downloadURL, err := h.storage.GeneratePresignedURL(c.Request.Context(), job.ConvertedS3Key, 1*time.Hour)
+	downloadURL, err := h.storage.GeneratePresignedURL(c.Request.Context(), job.ConvertedS3Key, downloadName(&job), 1*time.Hour)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate download URL"})
 		return

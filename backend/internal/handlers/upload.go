@@ -1,10 +1,11 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
-	"path/filepath"
-	"strings"
+	"unicode/utf8"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
 	"github.com/AR10129/GoMorph/backend/internal/database"
@@ -28,14 +29,6 @@ func NewUploadHandler(s3Storage *storage.S3Storage, jobService *services.JobServ
 	}
 }
 
-var AllowedFormats = map[string][]string{
-	"image":    {"png", "jpg", "webp", "gif", "svg"},
-	"video":    {"mp4", "avi", "mov", "mkv", "webm"},
-	"audio":    {"mp3", "wav", "flac", "aac", "ogg"},
-	"document": {"pdf", "docx", "txt", "rtf", "odt"},
-	"archive":  {"zip", "rar", "7z", "tar", "gzip"},
-}
-
 // Upload godoc
 // @Summary Upload a file for conversion
 // @Tags conversion
@@ -53,39 +46,55 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		return
 	}
 
+	// Reject oversized requests while reading them, not after buffering them to disk.
+	// The extra megabyte leaves room for the multipart headers and other fields.
+	maxSize := config.AppConfig.MaxFileSizeMB * 1024 * 1024
+	tooLarge := fmt.Sprintf("File size exceeds maximum limit of %dMB", config.AppConfig.MaxFileSizeMB)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSize+1024*1024)
+
 	// Get file from form
 	file, err := c.FormFile("file")
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": tooLarge})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No file provided"})
 		return
 	}
+	defer c.Request.MultipartForm.RemoveAll()
 
-	// Check file size (convert MB to bytes)
-	maxSize := config.AppConfig.MaxFileSizeMB * 1024 * 1024
 	if file.Size > maxSize {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": fmt.Sprintf("File size exceeds maximum limit of %dMB", config.AppConfig.MaxFileSizeMB),
-		})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": tooLarge})
+		return
+	}
+	if file.Size == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The file is empty"})
+		return
+	}
+	if utf8.RuneCountInString(file.Filename) > 255 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The file name is too long"})
 		return
 	}
 
 	// Get output format
-	outputFormat := c.PostForm("output_format")
-	if outputFormat == "" {
+	if c.PostForm("output_format") == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Output format is required"})
 		return
 	}
+	outputFormat := services.NormalizeFormat(c.PostForm("output_format"))
 
-	// Extract input format from filename
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(file.Filename), "."))
-	if ext == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid file format"})
+	// Validate formats
+	inputFormat := services.DetectFormat(file.Filename)
+	if services.GetFileCategory(inputFormat) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported file format"})
 		return
 	}
-
-	// Validate format
-	if !isValidFormat(ext) || !isValidFormat(outputFormat) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Unsupported file format"})
+	if !services.CanConvert(inputFormat, outputFormat) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": fmt.Sprintf("Cannot convert %s to %s", inputFormat, outputFormat),
+		})
 		return
 	}
 
@@ -98,8 +107,9 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	defer src.Close()
 
 	// Upload to S3
-	s3Key, err := h.storage.Upload(c.Request.Context(), src, file.Filename, file.Header.Get("Content-Type"))
+	s3Key, err := h.storage.Upload(c.Request.Context(), src, inputFormat, file.Header.Get("Content-Type"))
 	if err != nil {
+		log.Printf("Failed to upload file: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to upload file"})
 		return
 	}
@@ -108,7 +118,7 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	job := &models.Job{
 		UserID:           userID,
 		Status:           models.JobStatusQueued,
-		InputFormat:      ext,
+		InputFormat:      inputFormat,
 		OutputFormat:     outputFormat,
 		OriginalFilename: file.Filename,
 		OriginalS3Key:    s3Key,
@@ -122,6 +132,8 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 
 	// Enqueue job to Redis for processing
 	if err := h.jobService.EnqueueJob(c.Request.Context(), job); err != nil {
+		log.Printf("Failed to enqueue job %s: %v", job.ID, err)
+		h.jobService.UpdateJobStatus(c.Request.Context(), job.ID, models.JobStatusFailed, "", "The conversion queue is unavailable")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to enqueue job"})
 		return
 	}
@@ -130,17 +142,6 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		"message": "File uploaded successfully and queued for conversion",
 		"job":     job,
 	})
-}
-
-func isValidFormat(format string) bool {
-	for _, formats := range AllowedFormats {
-		for _, f := range formats {
-			if f == format {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // GetJobs godoc

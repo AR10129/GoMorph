@@ -31,8 +31,15 @@ func Load() {
 		log.Println("No .env file found, using environment variables")
 	}
 
-	maxSize, _ := strconv.ParseInt(getEnv("MAX_FILE_SIZE_MB", "30"), 10, 64)
-	workerConcurrency, _ := strconv.Atoi(getEnv("WORKER_CONCURRENCY", "10"))
+	maxSize, err := strconv.ParseInt(getEnv("MAX_FILE_SIZE_MB", "30"), 10, 64)
+	if err != nil || maxSize < 1 {
+		log.Fatal("MAX_FILE_SIZE_MB must be a positive number")
+	}
+	// Conversions are CPU and memory heavy, so run few at a time by default
+	workerConcurrency, err := strconv.Atoi(getEnv("WORKER_CONCURRENCY", "2"))
+	if err != nil || workerConcurrency < 1 {
+		log.Fatal("WORKER_CONCURRENCY must be a positive number")
+	}
 
 	AppConfig = &Config{
 		Port:               getEnv("PORT", "8000"),
@@ -45,7 +52,7 @@ func Load() {
 		AWSSecretAccessKey: getEnv("AWS_SECRET_ACCESS_KEY", ""),
 		AWSS3Bucket:        getEnv("AWS_S3_BUCKET", ""),
 		MaxFileSizeMB:      maxSize,
-		AllowedOrigins:     getEnv("ALLOWED_ORIGINS", "http://localhost:5173"),
+		AllowedOrigins:     getEnv("ALLOWED_ORIGINS", "http://localhost:8080,http://localhost:5173"),
 		WorkerConcurrency:  workerConcurrency,
 	}
 

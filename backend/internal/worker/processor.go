@@ -2,10 +2,12 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
@@ -35,116 +37,98 @@ func NewProcessor(redisClient *redis.Client, s3Storage *storage.S3Storage, cfg *
 	}
 }
 
-// Start begins processing jobs from the queue
-func (p *Processor) Start(ctx context.Context) {
-	log.Println("Worker processor started. Waiting for jobs...")
+// jobTimeout bounds a single conversion, so one bad file can't block the queue
+const jobTimeout = 10 * time.Minute
 
-	for {
-		select {
-		case <-ctx.Done():
-			log.Println("Worker processor shutting down...")
-			return
-		default:
-			if err := p.processNextJob(ctx); err != nil {
-				log.Printf("Error processing job: %v", err)
+// Start processes the queue until ctx is cancelled and all workers have stopped.
+func (p *Processor) Start(ctx context.Context) {
+	log.Printf("Starting %d workers. Waiting for jobs...", p.cfg.WorkerConcurrency)
+
+	var wg sync.WaitGroup
+	for i := 0; i < p.cfg.WorkerConcurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.work(ctx)
+		}()
+	}
+	wg.Wait()
+	log.Println("Workers stopped")
+}
+
+func (p *Processor) work(ctx context.Context) {
+	for ctx.Err() == nil {
+		task, err := p.jobService.DequeueJob(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("Error reading queue: %v", err)
 				time.Sleep(1 * time.Second) // Brief pause on error
 			}
+			continue
 		}
+		p.processJob(ctx, task)
 	}
 }
 
-// processNextJob dequeues and processes a single job
-func (p *Processor) processNextJob(ctx context.Context) error {
-	// Dequeue job from Redis (blocking)
-	task, err := p.jobService.DequeueJob(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to dequeue job: %w", err)
-	}
-
+// processJob runs a single job and records the outcome
+func (p *Processor) processJob(ctx context.Context, task *services.JobTask) {
 	log.Printf("Processing job: %s (User: %s, %s -> %s)",
 		task.JobID, task.UserID, task.InputFormat, task.OutputFormat)
 
-	// Update status to processing
 	if err := p.jobService.UpdateJobStatus(ctx, task.JobID, models.JobStatusProcessing, "", ""); err != nil {
 		log.Printf("Failed to update job status to processing: %v", err)
 	}
 
-	// Process the conversion
-	outputS3Key, err := p.convertFile(ctx, task)
+	jobCtx, cancel := context.WithTimeout(ctx, jobTimeout)
+	defer cancel()
+
+	outputS3Key, err := p.convertFile(jobCtx, task)
+	if ctx.Err() != nil {
+		// Shutting down: leave the job unfinished so the next start picks it up
+		return
+	}
+
+	status, message := models.JobStatusCompleted, ""
 	if err != nil {
 		log.Printf("Job %s failed: %v", task.JobID, err)
-		p.jobService.UpdateJobStatus(ctx, task.JobID, models.JobStatusFailed, "", err.Error())
-		if historyErr := p.saveConversionHistory(ctx, task, "", models.JobStatusFailed); historyErr != nil {
-			log.Printf("Failed to save failed conversion history: %v", historyErr)
-		}
-		return err
+		status, message = models.JobStatusFailed, err.Error()
 	}
 
-	// Update status to completed
-	if err := p.jobService.UpdateJobStatus(ctx, task.JobID, models.JobStatusCompleted, outputS3Key, ""); err != nil {
-		log.Printf("Failed to update job status to completed: %v", err)
-		return err
+	if err := p.jobService.UpdateJobStatus(ctx, task.JobID, status, outputS3Key, message); err != nil {
+		log.Printf("Failed to update job status to %s: %v", status, err)
+		return
 	}
-
-	// Save to conversion history
-	if err := p.saveConversionHistory(ctx, task, outputS3Key, models.JobStatusCompleted); err != nil {
+	if err := p.saveConversionHistory(ctx, task, outputS3Key, status); err != nil {
 		log.Printf("Failed to save conversion history: %v", err)
 	}
-
-	log.Printf("Job %s completed successfully", task.JobID)
-	return nil
+	log.Printf("Job %s finished: %s", task.JobID, status)
 }
 
-// convertFile performs the actual file conversion
+// convertFile downloads, converts and re-uploads a file. Errors it returns are
+// shown to users, so storage details only go to the log.
 func (p *Processor) convertFile(ctx context.Context, task *services.JobTask) (string, error) {
-	// Create temporary directory for processing
 	tempDir, err := os.MkdirTemp("", "conversion-*")
 	if err != nil {
-		return "", fmt.Errorf("failed to create temp dir: %w", err)
+		log.Printf("Failed to create temp dir: %v", err)
+		return "", errors.New("the server could not process the file")
 	}
 	defer os.RemoveAll(tempDir)
 
-	// Download input file from S3
-	inputPath := filepath.Join(tempDir, fmt.Sprintf("input.%s", task.InputFormat))
+	inputPath := filepath.Join(tempDir, "input."+task.InputFormat)
 	if err := p.s3Storage.Download(ctx, task.InputS3Key, inputPath); err != nil {
-		return "", fmt.Errorf("failed to download input file: %w", err)
+		log.Printf("Job %s: %v", task.JobID, err)
+		return "", errors.New("the uploaded file could not be read from storage")
 	}
 
-	// Determine output path
-	outputPath := filepath.Join(tempDir, fmt.Sprintf("output.%s", task.OutputFormat))
-
-	// Convert based on file category
-	category := services.GetFileCategory(task.InputFormat)
-
-	switch category {
-	case "image":
-		if err := p.conversionService.ConvertImage(ctx, inputPath, outputPath, task.OutputFormat); err != nil {
-			return "", err
-		}
-	case "video":
-		if err := p.conversionService.ConvertVideo(ctx, inputPath, outputPath, task.OutputFormat); err != nil {
-			return "", err
-		}
-	case "audio":
-		if err := p.conversionService.ConvertAudio(ctx, inputPath, outputPath, task.OutputFormat); err != nil {
-			return "", err
-		}
-	case "document":
-		if err := p.conversionService.ConvertDocument(ctx, inputPath, outputPath, task.OutputFormat); err != nil {
-			return "", err
-		}
-	case "archive":
-		if err := p.conversionService.ConvertArchive(ctx, inputPath, outputPath, task.OutputFormat); err != nil {
-			return "", err
-		}
-	default:
-		return "", fmt.Errorf("unsupported file category: %s", category)
+	outputPath := filepath.Join(tempDir, "output."+task.OutputFormat)
+	if err := p.conversionService.Convert(ctx, inputPath, outputPath, task.InputFormat, task.OutputFormat); err != nil {
+		return "", err
 	}
 
-	// Upload converted file to S3
 	outputS3Key := fmt.Sprintf("converted/%s/%s.%s", task.UserID, uuid.New(), task.OutputFormat)
 	if err := p.s3Storage.UploadFile(ctx, outputPath, outputS3Key); err != nil {
-		return "", fmt.Errorf("failed to upload converted file: %w", err)
+		log.Printf("Job %s: %v", task.JobID, err)
+		return "", errors.New("the converted file could not be saved")
 	}
 
 	return outputS3Key, nil

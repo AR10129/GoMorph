@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/database"
@@ -55,6 +56,33 @@ func (s *JobService) EnqueueJob(ctx context.Context, job *models.Job) error {
 		return fmt.Errorf("failed to enqueue job: %w", err)
 	}
 
+	return nil
+}
+
+// RequeueUnfinishedJobs puts jobs that were interrupted by a restart back in the
+// queue. It must run before uploads and workers start, and assumes a single server.
+func (s *JobService) RequeueUnfinishedJobs(ctx context.Context) error {
+	var jobs []models.Job
+	if err := database.DB.WithContext(ctx).
+		Where("status IN ?", []models.JobStatus{models.JobStatusQueued, models.JobStatusProcessing}).
+		Order("created_at").
+		Find(&jobs).Error; err != nil {
+		return fmt.Errorf("failed to load unfinished jobs: %w", err)
+	}
+
+	// The database knows every pending job, so rebuild the queue from it
+	if err := s.redisClient.Del(ctx, QueueName).Err(); err != nil {
+		return fmt.Errorf("failed to reset queue: %w", err)
+	}
+	for i := range jobs {
+		if err := s.EnqueueJob(ctx, &jobs[i]); err != nil {
+			return err
+		}
+	}
+
+	if len(jobs) > 0 {
+		log.Printf("Requeued %d unfinished jobs", len(jobs))
+	}
 	return nil
 }
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
@@ -43,9 +45,9 @@ func NewS3Storage() (*S3Storage, error) {
 }
 
 // Upload uploads a file to S3 and returns the S3 key
-func (s *S3Storage) Upload(ctx context.Context, file io.Reader, filename string, contentType string) (string, error) {
+func (s *S3Storage) Upload(ctx context.Context, file io.Reader, format string, contentType string) (string, error) {
 	// Generate unique S3 key
-	key := fmt.Sprintf("uploads/%s/%s", time.Now().Format("2006-01-02"), uuid.New().String()+"-"+filename)
+	key := fmt.Sprintf("uploads/%s/%s", time.Now().Format("2006-01-02"), uuid.New().String()+"."+format)
 
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
@@ -60,13 +62,15 @@ func (s *S3Storage) Upload(ctx context.Context, file io.Reader, filename string,
 	return key, nil
 }
 
-// GeneratePresignedURL generates a presigned URL for downloading a file
-func (s *S3Storage) GeneratePresignedURL(ctx context.Context, key string, expiresIn time.Duration) (string, error) {
+// GeneratePresignedURL generates a presigned URL that downloads a file under the given name
+func (s *S3Storage) GeneratePresignedURL(ctx context.Context, key string, filename string, expiresIn time.Duration) (string, error) {
 	presignClient := s3.NewPresignClient(s.client)
 
 	presignedReq, err := presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
+		// "attachment" makes browsers save the file instead of displaying it
+		ResponseContentDisposition: aws.String("attachment; filename*=UTF-8''" + escapeFilename(filename)),
 	}, s3.WithPresignExpires(expiresIn))
 
 	if err != nil {
@@ -74,6 +78,11 @@ func (s *S3Storage) GeneratePresignedURL(ctx context.Context, key string, expire
 	}
 
 	return presignedReq.URL, nil
+}
+
+// escapeFilename percent-encodes a filename for a Content-Disposition header (RFC 5987)
+func escapeFilename(name string) string {
+	return strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 }
 
 // Delete deletes a file from S3

@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
 	"github.com/AR10129/GoMorph/backend/internal/database"
 	"github.com/AR10129/GoMorph/backend/internal/routes"
+	"github.com/AR10129/GoMorph/backend/internal/services"
 	"github.com/AR10129/GoMorph/backend/internal/storage"
 	"github.com/AR10129/GoMorph/backend/internal/worker"
 	"github.com/redis/go-redis/v9"
@@ -67,24 +71,36 @@ func main() {
 	log.Println("Setting up routes...")
 	router := routes.SetupRouter(s3Storage, redisClient)
 
+	// Pick up jobs that were interrupted by the last shutdown
+	if err := services.NewJobService(redisClient).RequeueUnfinishedJobs(ctx); err != nil {
+		log.Println("Failed to requeue unfinished jobs:", err)
+	}
+
 	// Start background worker
 	log.Println("Starting background worker...")
 	processor := worker.NewProcessor(redisClient, s3Storage, config.AppConfig)
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 
-	go processor.Start(workerCtx)
-	log.Println("Background worker started")
+	workersDone := make(chan struct{})
+	go func() {
+		processor.Start(workerCtx)
+		close(workersDone)
+	}()
 
 	// Setup graceful shutdown
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 
 	// Start server in a goroutine
-	port := ":" + config.AppConfig.Port
-	log.Printf("Server starting on port %s", port)
+	server := &http.Server{
+		Addr:              ":" + config.AppConfig.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Printf("Server starting on port %s", config.AppConfig.Port)
 
 	go func() {
-		if err := router.Run(port); err != nil {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal("Failed to start server:", err)
 		}
 	}()
@@ -93,8 +109,17 @@ func main() {
 	<-sigChan
 	log.Println("\n Shutting down gracefully...")
 
-	// Cancel worker context
+	// Finish open requests, then stop the workers
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Println("Error shutting down server:", err)
+	}
 	workerCancel()
+	select {
+	case <-workersDone:
+	case <-shutdownCtx.Done():
+	}
 
 	// Close Redis connection
 	if err := redisClient.Close(); err != nil {

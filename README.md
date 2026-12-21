@@ -6,7 +6,7 @@ A full-stack file conversion platform built with Go and React. Upload files in o
 
 **Backend:** Go, Gin, GORM, PostgreSQL, Redis, AWS S3  
 **Frontend:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui  
-**Infrastructure:** Docker Compose, FFmpeg, Pandoc
+**Infrastructure:** Docker Compose, FFmpeg, LibreOffice, Poppler, libarchive
 
 ## Features
 
@@ -15,12 +15,12 @@ A full-stack file conversion platform built with Go and React. Upload files in o
 - Asynchronous conversion via Redis job queue and background workers
 - File storage on AWS S3 with presigned download URLs
 - Conversion history with stats and filtering
-- Supports 25 formats across 5 categories:
-  - **Image:** png, jpg, webp, gif, svg
+- Supports 26 formats across 5 categories:
+  - **Image:** png, jpg, webp, gif, svg (input only), pdf (output only)
   - **Video:** mp4, avi, mov, mkv, webm
   - **Audio:** mp3, wav, flac, aac, ogg
   - **Document:** pdf, docx, txt, rtf, odt
-  - **Archive:** zip, rar, 7z, tar, gzip
+  - **Archive:** zip, 7z, tar, tar.gz, rar and gz (input only)
 
 ## Screenshots
 
@@ -68,17 +68,14 @@ goMorph/
 │   │   ├── lib/             # API client and utilities
 │   │   └── pages/           # Route pages
 │   └── package.json
-└── docker-compose.yml       # PostgreSQL and Redis services
+└── docker-compose.yml       # Backend, PostgreSQL and Redis services
 ```
 
 ## Prerequisites
 
-- Go 1.21+
 - Node.js 18+
 - Docker and Docker Compose
-- FFmpeg (for image/video/audio conversion)
-- Pandoc (for document conversion)
-- AWS account with S3 bucket configured
+- AWS account with S3 bucket configured (or an S3-compatible service, by also setting `AWS_ENDPOINT_URL_S3`)
 
 ## Setup
 
@@ -89,28 +86,18 @@ git clone https://github.com/AR10129/GoMorph.git
 cd GoMorph
 ```
 
-### 2. Start infrastructure services
-
-```bash
-docker compose up -d
-```
-
-This starts PostgreSQL and Redis containers.
-
-### 3. Configure environment variables
+### 2. Configure environment variables
 
 Create `backend/.env`:
 
 ```
-PORT=8000
-DATABASE_URL=postgresql://gomorph_user:gomorph_password@localhost:5432/gomorph_db?sslmode=disable
-REDIS_URL=localhost:6379
 JWT_SECRET=<your-secret-key>
 AWS_REGION=<your-region>
 AWS_ACCESS_KEY_ID=<your-access-key>
 AWS_SECRET_ACCESS_KEY=<your-secret-key>
 AWS_S3_BUCKET=<your-bucket-name>
 MAX_FILE_SIZE_MB=30
+WORKER_CONCURRENCY=2
 ALLOWED_ORIGINS=http://localhost:8080,http://localhost:5173
 ```
 
@@ -120,24 +107,39 @@ Create `frontend/.env`:
 VITE_API_BASE_URL=http://localhost:8000/api
 ```
 
-### 4. Run the backend
+### 3. Run the backend
 
 ```bash
-cd backend
-go run ./cmd/server/main.go
+docker compose up -d --build
 ```
 
-The server starts on `http://localhost:8000`.
+This starts PostgreSQL, Redis and the backend on `http://localhost:8000`. The backend runs in Docker because it needs FFmpeg, LibreOffice, Poppler and bsdtar.
 
-### 5. Run the frontend
+### 4. Run the frontend
 
 ```bash
 cd frontend
 npm install
-npm run dev -- --port 8080
+npm run dev
 ```
 
 The app opens at `http://localhost:8080`.
+
+## Running the tests
+
+```bash
+cd backend && go test ./...
+cd frontend && npm test
+```
+
+The conversion tests are skipped when the conversion tools aren't installed. To run them in the backend image (from Bash):
+
+```bash
+cd backend
+CGO_ENABLED=0 GOOS=linux go test -c -o conversion.test ./internal/services
+docker build -t gomorph-backend .
+docker run --rm -w /tmp -v "$PWD/conversion.test:/conversion.test" gomorph-backend /conversion.test
+```
 
 ## API Endpoints
 

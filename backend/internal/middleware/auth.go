@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -46,12 +47,12 @@ func AuthMiddleware() gin.HandlerFunc {
 func GetUserID(c *gin.Context) (uuid.UUID, error) {
 	userID, exists := c.Get("user_id")
 	if !exists {
-		return uuid.Nil, gin.Error{Err: gin.Error{}.Err, Type: gin.ErrorTypePrivate}
+		return uuid.Nil, errors.New("user_id not set in context")
 	}
 
 	id, ok := userID.(uuid.UUID)
 	if !ok {
-		return uuid.Nil, gin.Error{Err: gin.Error{}.Err, Type: gin.ErrorTypePrivate}
+		return uuid.Nil, errors.New("user_id has an unexpected type")
 	}
 
 	return id, nil

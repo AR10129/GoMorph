@@ -1,12 +1,15 @@
 package handlers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/AR10129/GoMorph/backend/internal/database"
 	"github.com/AR10129/GoMorph/backend/internal/models"
 	"github.com/AR10129/GoMorph/backend/internal/services"
 	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 )
 
 type AuthHandler struct {
@@ -20,14 +23,32 @@ func NewAuthHandler() *AuthHandler {
 }
 
 type RegisterRequest struct {
-	Username string `json:"username" binding:"required,min=3"`
+	Username string `json:"username" binding:"required,min=3,max=50"`
 	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=8"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
+}
+
+// validationMessage turns validator errors into something users can act on
+func validationMessage(err error) string {
+	var fieldErrs validator.ValidationErrors
+	if !errors.As(err, &fieldErrs) {
+		return "Invalid request"
+	}
+
+	switch fieldErrs[0].Field() {
+	case "Username":
+		return "Username must be between 3 and 50 characters"
+	case "Email":
+		return "Please enter a valid email address"
+	case "Password":
+		return "Password must be between 8 and 72 characters"
+	}
+	return "Invalid request"
 }
 
 // Register godoc
@@ -42,13 +63,18 @@ type LoginRequest struct {
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": validationMessage(err)})
 		return
 	}
 
 	user, err := h.authService.Register(req.Username, req.Email, req.Password)
+	if errors.Is(err, services.ErrUserExists) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		log.Printf("Registration failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Registration failed, please try again"})
 		return
 	}
 
@@ -74,13 +100,18 @@ func (h *AuthHandler) Register(c *gin.Context) {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": validationMessage(err)})
 		return
 	}
 
 	token, user, err := h.authService.Login(req.Email, req.Password)
-	if err != nil {
+	if errors.Is(err, services.ErrInvalidCredentials) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		log.Printf("Login failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Login failed, please try again"})
 		return
 	}
 

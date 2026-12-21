@@ -1,16 +1,31 @@
 package services
 
 import (
+	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/phpdave11/gofpdf"
 )
+
+// maxOutputBytes caps the size of converted files, so that a small archive
+// bomb or an endless stream can't fill the server's disk.
+const maxOutputBytes = 500 * 1024 * 1024
+
+// Only these demuxers may open user uploads. Without this, an HLS or concat
+// playlist renamed to .mp4 could make ffmpeg read local files or internal URLs.
+const ffmpegInputFormats = "mov,matroska,webm,avi,mp3,wav,flac,aac,ogg,gif," +
+	"png_pipe,jpeg_pipe,webp_pipe,svg_pipe,image2"
 
 type ConversionService struct{}
 
@@ -18,196 +33,280 @@ func NewConversionService() *ConversionService {
 	return &ConversionService{}
 }
 
-// ConvertImage converts image formats using ffmpeg
-func (s *ConversionService) ConvertImage(ctx context.Context, inputPath, outputPath, outputFormat string) error {
-	if strings.EqualFold(outputFormat, "pdf") {
-		return s.convertImageToPDF(ctx, inputPath, outputPath)
+// Convert converts inputPath to outputPath. Both must live in a scratch
+// directory owned by this job, which is also used for intermediate files.
+func (s *ConversionService) Convert(ctx context.Context, inputPath, outputPath, inputFormat, outputFormat string) error {
+	if !CanConvert(inputFormat, outputFormat) {
+		return fmt.Errorf("cannot convert %s to %s", inputFormat, outputFormat)
 	}
 
-	cmd := exec.CommandContext(ctx, "ffmpeg",
-		"-i", inputPath,
-		"-y", // Overwrite output file
-		outputPath,
-	)
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("ffmpeg conversion failed: %w", err)
+	var err error
+	switch GetFileCategory(inputFormat) {
+	case "image":
+		err = s.convertImage(ctx, inputPath, outputPath, inputFormat, outputFormat)
+	case "video":
+		err = s.convertVideo(ctx, inputPath, outputPath, outputFormat)
+	case "audio":
+		err = s.convertAudio(ctx, inputPath, outputPath, outputFormat)
+	case "document":
+		err = s.convertDocument(ctx, inputPath, outputPath, inputFormat, outputFormat)
+	case "archive":
+		err = s.convertArchive(ctx, inputPath, outputPath, inputFormat)
+	}
+	if err != nil {
+		return err
 	}
 
+	// Tools can exit successfully without producing anything useful.
+	info, err := os.Stat(outputPath)
+	if err != nil || info.Size() == 0 {
+		return errors.New("conversion produced no output")
+	}
+	if info.Size() >= maxOutputBytes {
+		return errors.New("converted file is too large")
+	}
 	return nil
 }
 
-func (s *ConversionService) convertImageToPDF(ctx context.Context, inputPath, outputPath string) error {
-	sourcePath := inputPath
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(inputPath), "."))
-	imageType := ""
+func (s *ConversionService) convertImage(ctx context.Context, inputPath, outputPath, inputFormat, outputFormat string) error {
+	// Lay transparent images over white for formats without an alpha channel,
+	// otherwise transparent areas turn black. Premultiplying blends with black,
+	// so doing that to the negative blends the original with white.
+	const flatten = "format=gbrap,negate,premultiply=inplace=1,negate,format=yuvj444p"
 
-	if ext == "jpg" || ext == "jpeg" {
-		imageType = "JPG"
-	} else if ext == "png" {
-		imageType = "PNG"
-	} else {
-		// Normalize to PNG using ffmpeg for unsupported image types (webp, tiff, etc.)
-		tempFile, err := os.CreateTemp("", "gomorph-image-*.png")
-		if err != nil {
-			return fmt.Errorf("failed to create temp image: %w", err)
+	switch outputFormat {
+	case "gif":
+		// A generated palette avoids the banding of ffmpeg's default one.
+		return ffmpeg(ctx, inputPath, outputPath,
+			"-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse")
+	case "webp":
+		// Only GIFs can be animated. Stills use the plain encoder, because ffmpeg
+		// can't read animated WebP files back.
+		if inputFormat == "gif" {
+			return ffmpeg(ctx, inputPath, outputPath, "-c:v", "libwebp_anim", "-loop", "0", "-quality", "85")
 		}
-		tempPath := tempFile.Name()
-		if closeErr := tempFile.Close(); closeErr != nil {
-			return fmt.Errorf("failed to close temp image: %w", closeErr)
+		return ffmpeg(ctx, inputPath, outputPath, "-c:v", "libwebp", "-quality", "85")
+	case "png":
+		return ffmpeg(ctx, inputPath, outputPath, "-frames:v", "1")
+	case "jpg":
+		return ffmpeg(ctx, inputPath, outputPath, "-vf", flatten, "-frames:v", "1", "-q:v", "2")
+	case "pdf":
+		jpgPath := filepath.Join(filepath.Dir(outputPath), "page.jpg")
+		if err := ffmpeg(ctx, inputPath, jpgPath, "-vf", flatten, "-frames:v", "1", "-q:v", "2"); err != nil {
+			return err
 		}
-		defer os.Remove(tempPath)
-
-		cmd := exec.CommandContext(ctx, "ffmpeg",
-			"-i", inputPath,
-			"-y",
-			tempPath,
-		)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("ffmpeg image normalize failed: %w", err)
-		}
-
-		sourcePath = tempPath
-		imageType = "PNG"
+		return imageToPDF(jpgPath, outputPath)
 	}
+	return fmt.Errorf("unsupported image format: %s", outputFormat)
+}
+
+// imageToPDF centers a JPEG on a single A4 page, rotated to suit the image.
+func imageToPDF(jpgPath, outputPath string) error {
+	options := gofpdf.ImageOptions{ImageType: "JPG"}
 
 	pdf := gofpdf.New("P", "mm", "A4", "")
-	pdf.SetCompression(true)
-
-	info := pdf.RegisterImageOptions(sourcePath, gofpdf.ImageOptions{ImageType: imageType, ReadDpi: true})
-	if info == nil {
-		return fmt.Errorf("failed to read image for pdf")
+	info := pdf.RegisterImageOptions(jpgPath, options)
+	if pdf.Err() {
+		return fmt.Errorf("failed to read image: %w", pdf.Error())
 	}
 
-	pdf.AddPage()
-	pageW, pageH := pdf.GetPageSize()
 	imgW, imgH := info.Extent()
 	if imgW == 0 || imgH == 0 {
-		return fmt.Errorf("invalid image dimensions")
+		return errors.New("invalid image dimensions")
 	}
 
-	scale := math.Min(pageW/imgW, pageH/imgH)
-	width := imgW * scale
-	height := imgH * scale
-	x := (pageW - width) / 2
-	y := (pageH - height) / 2
+	orientation := "P"
+	if imgW > imgH {
+		orientation = "L"
+	}
+	pdf.AddPageFormat(orientation, pdf.GetPageSizeStr("A4"))
 
-	pdf.ImageOptions(sourcePath, x, y, width, height, false, gofpdf.ImageOptions{ImageType: imageType, ReadDpi: true}, 0, "")
+	pageW, pageH := pdf.GetPageSize()
+	scale := math.Min(pageW/imgW, pageH/imgH)
+	width, height := imgW*scale, imgH*scale
+	pdf.ImageOptions(jpgPath, (pageW-width)/2, (pageH-height)/2, width, height, false, options, 0, "")
 
 	if err := pdf.OutputFileAndClose(outputPath); err != nil {
 		return fmt.Errorf("failed to write pdf: %w", err)
 	}
-
 	return nil
 }
 
-// ConvertVideo converts video formats using ffmpeg
-func (s *ConversionService) ConvertVideo(ctx context.Context, inputPath, outputPath, outputFormat string) error {
-	cmd := exec.CommandContext(ctx, "ffmpeg",
-		"-i", inputPath,
-		"-c:v", "libx264", // Video codec
-		"-c:a", "aac", // Audio codec
-		"-y",
-		outputPath,
-	)
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("video conversion failed: %w", err)
+func (s *ConversionService) convertVideo(ctx context.Context, inputPath, outputPath, outputFormat string) error {
+	args := []string{
+		"-map", "0:v:0", "-map", "0:a:0?",
+		// yuv420p needs even dimensions, and is what most players support.
+		"-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
 	}
 
-	return nil
-}
-
-// ConvertAudio converts audio formats using ffmpeg
-func (s *ConversionService) ConvertAudio(ctx context.Context, inputPath, outputPath, outputFormat string) error {
-	cmd := exec.CommandContext(ctx, "ffmpeg",
-		"-i", inputPath,
-		"-y",
-		outputPath,
-	)
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("audio conversion failed: %w", err)
-	}
-
-	return nil
-}
-
-// ConvertDocument converts document formats using pandoc (if available)
-func (s *ConversionService) ConvertDocument(ctx context.Context, inputPath, outputPath, outputFormat string) error {
-	// Try pandoc first for better quality conversions
-	cmd := exec.CommandContext(ctx, "pandoc",
-		inputPath,
-		"-o", outputPath,
-	)
-
-	if err := cmd.Run(); err != nil {
-		// Fallback to simple text copy if pandoc not available
-		data, readErr := os.ReadFile(inputPath)
-		if readErr != nil {
-			return fmt.Errorf("failed to read input: %w", readErr)
-		}
-
-		if writeErr := os.WriteFile(outputPath, data, 0644); writeErr != nil {
-			return fmt.Errorf("failed to write output: %w", writeErr)
+	switch outputFormat {
+	case "webm": // WebM only allows VP8/VP9/AV1 video with Vorbis/Opus audio
+		args = append(args,
+			"-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "5", "-crf", "20", "-b:v", "2M",
+			"-c:a", "libopus", "-b:a", "128k")
+	case "avi": // AAC in AVI is poorly supported by players
+		args = append(args,
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+			"-c:a", "libmp3lame", "-b:a", "192k")
+	default:
+		args = append(args,
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+			"-c:a", "aac", "-b:a", "160k")
+		if outputFormat == "mp4" || outputFormat == "mov" {
+			args = append(args, "-movflags", "+faststart")
 		}
 	}
 
+	return ffmpeg(ctx, inputPath, outputPath, args...)
+}
+
+func (s *ConversionService) convertAudio(ctx context.Context, inputPath, outputPath, outputFormat string) error {
+	// Cover art is exposed as a video stream, so select the audio explicitly.
+	args := []string{"-map", "0:a:0"}
+
+	switch outputFormat {
+	case "mp3":
+		args = append(args, "-c:a", "libmp3lame", "-b:a", "192k")
+	case "aac":
+		args = append(args, "-c:a", "aac", "-b:a", "192k")
+	case "ogg":
+		args = append(args, "-c:a", "libvorbis", "-q:a", "6")
+	}
+
+	return ffmpeg(ctx, inputPath, outputPath, args...)
+}
+
+func (s *ConversionService) convertDocument(ctx context.Context, inputPath, outputPath, inputFormat, outputFormat string) error {
+	if inputFormat == "pdf" && outputFormat == "txt" {
+		return run(ctx, "pdftotext", "-layout", "-enc", "UTF-8", inputPath, outputPath)
+	}
+
+	dir := filepath.Dir(outputPath)
+	outDir := filepath.Join(dir, "libreoffice")
+
+	target := outputFormat
+	if outputFormat == "txt" {
+		target = "txt:Text (encoded):UTF8"
+	}
+
+	args := []string{
+		// Each run needs its own profile, or concurrent conversions fail.
+		"-env:UserInstallation=file://" + filepath.ToSlash(filepath.Join(dir, "profile")),
+		"--headless", "--norestore",
+	}
+	switch inputFormat {
+	case "pdf":
+		args = append(args, "--infilter=writer_pdf_import")
+	case "txt":
+		args = append(args, "--infilter=Text (encoded):UTF8")
+	}
+	args = append(args, "--convert-to", target, "--outdir", outDir, inputPath)
+
+	if err := run(ctx, "soffice", args...); err != nil {
+		return err
+	}
+
+	name := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath)) + "." + outputFormat
+	if err := os.Rename(filepath.Join(outDir, name), outputPath); err != nil {
+		return errors.New("the document could not be read")
+	}
 	return nil
 }
 
-// ConvertArchive handles archive format conversions
-func (s *ConversionService) ConvertArchive(ctx context.Context, inputPath, outputPath, outputFormat string) error {
-	// For now, just copy the file
-	// TODO: Implement proper archive conversion using tools like 7z, tar, etc.
-	data, err := os.ReadFile(inputPath)
+// convertArchive repacks an archive with bsdtar, which streams entries from one
+// archive to the other. Nothing is extracted to disk, so malicious paths
+// inside the archive are harmless.
+func (s *ConversionService) convertArchive(ctx context.Context, inputPath, outputPath, inputFormat string) error {
+	if inputFormat == "gz" {
+		return s.convertGzip(ctx, inputPath, outputPath)
+	}
+	return run(ctx, "bsdtar", "-a", "-cf", outputPath, "@"+inputPath)
+}
+
+// convertGzip handles .gz files, which hold either a tarball or one plain file.
+func (s *ConversionService) convertGzip(ctx context.Context, inputPath, outputPath string) error {
+	if err := run(ctx, "bsdtar", "-tf", inputPath); err == nil {
+		return run(ctx, "bsdtar", "-a", "-cf", outputPath, "@"+inputPath)
+	}
+
+	in, err := os.Open(inputPath)
 	if err != nil {
 		return fmt.Errorf("failed to read archive: %w", err)
 	}
+	defer in.Close()
 
-	if err := os.WriteFile(outputPath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write archive: %w", err)
+	gz, err := gzip.NewReader(in)
+	if err != nil {
+		return errors.New("the archive could not be read")
 	}
 
-	return nil
+	name := filepath.Base(filepath.Clean("/" + strings.ReplaceAll(gz.Name, "\\", "/")))
+	if gz.Name == "" || name == "." || name == "/" || name == string(filepath.Separator) {
+		name = "file"
+	}
+
+	dir := filepath.Join(filepath.Dir(outputPath), "gz")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	out, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		return err
+	}
+	written, err := io.Copy(out, io.LimitReader(gz, maxOutputBytes))
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return errors.New("the archive could not be read")
+	}
+	if written >= maxOutputBytes {
+		return errors.New("the uncompressed file is too large")
+	}
+
+	return run(ctx, "bsdtar", "-a", "-cf", outputPath, "-C", dir, "./"+name)
 }
 
-// GetFileCategory determines file category based on extension
-func GetFileCategory(format string) string {
-	imageFormats := map[string]bool{
-		"png": true, "jpg": true, "webp": true, "gif": true, "svg": true,
+func ffmpeg(ctx context.Context, inputPath, outputPath string, options ...string) error {
+	args := []string{
+		"-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+		"-protocol_whitelist", "file", "-format_whitelist", ffmpegInputFormats,
+		"-i", inputPath,
 	}
-
-	videoFormats := map[string]bool{
-		"mp4": true, "avi": true, "mov": true, "mkv": true, "webm": true,
-	}
-
-	audioFormats := map[string]bool{
-		"mp3": true, "wav": true, "flac": true, "aac": true, "ogg": true,
-	}
-
-	documentFormats := map[string]bool{
-		"pdf": true, "docx": true, "txt": true, "rtf": true, "odt": true,
-	}
-
-	if imageFormats[format] {
-		return "image"
-	}
-	if videoFormats[format] {
-		return "video"
-	}
-	if audioFormats[format] {
-		return "audio"
-	}
-	if documentFormats[format] {
-		return "document"
-	}
-
-	return "archive"
+	args = append(args, options...)
+	args = append(args, outputPath)
+	return run(ctx, "ffmpeg", args...)
 }
 
-// GetTempPath generates a temporary file path
-func GetTempPath(filename string) string {
-	tempDir := os.TempDir()
-	return filepath.Join(tempDir, filename)
+// run executes a tool. Its output goes to the server log, while the returned
+// error is safe to show to users.
+func run(ctx context.Context, name string, args ...string) error {
+	command := name
+	if runtime.GOOS == "linux" {
+		// Have the kernel stop any tool that writes more than maxOutputBytes.
+		args = append([]string{fmt.Sprintf("--fsize=%d", maxOutputBytes), name}, args...)
+		command = "prlimit"
+	}
+
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.WaitDelay = 5 * time.Second
+
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.New("conversion took too long")
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		log.Printf("%s is not installed", name)
+		return errors.New("this conversion is not available on the server")
+	}
+
+	if len(output) > 2000 {
+		output = output[len(output)-2000:]
+	}
+	log.Printf("%s failed: %v: %s", name, err, output)
+	return errors.New("the file could not be converted, it may be damaged or not match its extension")
 }

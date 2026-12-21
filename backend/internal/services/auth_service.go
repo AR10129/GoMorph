@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
@@ -9,7 +10,14 @@ import (
 	"github.com/AR10129/GoMorph/backend/internal/models"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrUserExists         = errors.New("that email or username is already taken")
+	ErrInvalidCredentials = errors.New("incorrect email or password")
 )
 
 type AuthService struct{}
@@ -18,12 +26,19 @@ func NewAuthService() *AuthService {
 	return &AuthService{}
 }
 
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 // Register creates a new user
 func (s *AuthService) Register(username, email, password string) (*models.User, error) {
+	username = strings.TrimSpace(username)
+	email = normalizeEmail(email)
+
 	// Check if user already exists
 	var existingUser models.User
-	if err := database.DB.Where("email = ? OR username = ?", email, username).First(&existingUser).Error; err == nil {
-		return nil, errors.New("user already exists")
+	if err := database.DB.Where("LOWER(email) = ? OR username = ?", email, username).First(&existingUser).Error; err == nil {
+		return nil, ErrUserExists
 	}
 
 	// Hash password
@@ -39,6 +54,11 @@ func (s *AuthService) Register(username, email, password string) (*models.User, 
 	}
 
 	if err := database.DB.Create(user).Error; err != nil {
+		// Lost a race against another registration with the same details
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrUserExists
+		}
 		return nil, err
 	}
 
@@ -48,13 +68,16 @@ func (s *AuthService) Register(username, email, password string) (*models.User, 
 // Login authenticates a user and returns JWT token
 func (s *AuthService) Login(email, password string) (string, *models.User, error) {
 	var user models.User
-	if err := database.DB.Where("email = ?", email).First(&user).Error; err != nil {
-		return "", nil, errors.New("invalid credentials")
+	if err := database.DB.Where("LOWER(email) = ?", normalizeEmail(email)).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil, ErrInvalidCredentials
+		}
+		return "", nil, err
 	}
 
 	// Verify password
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
-		return "", nil, errors.New("invalid credentials")
+		return "", nil, ErrInvalidCredentials
 	}
 
 	// Generate JWT token

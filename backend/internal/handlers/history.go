@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/AR10129/GoMorph/backend/internal/database"
@@ -59,8 +59,11 @@ func (h *HistoryHandler) GetHistory(c *gin.Context) {
 	format := c.Query("format")
 	fromDate := c.Query("from_date")
 	toDate := c.Query("to_date")
-	limit := c.DefaultQuery("limit", "20")
-	offset := c.DefaultQuery("offset", "0")
+	limit := parseInt(c.Query("limit"), 20)
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+	offset := max(parseInt(c.Query("offset"), 0), 0)
 
 	// Build query
 	query := database.DB.Where("user_id = ?", userID)
@@ -93,8 +96,8 @@ func (h *HistoryHandler) GetHistory(c *gin.Context) {
 	var history []models.ConversionHistory
 	if err := query.
 		Order("converted_at DESC").
-		Limit(parseInt(limit)).
-		Offset(parseInt(offset)).
+		Limit(limit).
+		Offset(offset).
 		Find(&history).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch history"})
 		return
@@ -103,8 +106,8 @@ func (h *HistoryHandler) GetHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"history":     history,
 		"total_count": totalCount,
-		"limit":       parseInt(limit),
-		"offset":      parseInt(offset),
+		"limit":       limit,
+		"offset":      offset,
 	})
 }
 
@@ -217,11 +220,10 @@ func (h *HistoryHandler) DeleteHistory(c *gin.Context) {
 }
 
 // Helper function to parse int with default
-func parseInt(s string) int {
-	var result int
-	_, err := fmt.Sscanf(s, "%d", &result)
+func parseInt(s string, fallback int) int {
+	result, err := strconv.Atoi(s)
 	if err != nil {
-		return 0
+		return fallback
 	}
 	return result
 }
