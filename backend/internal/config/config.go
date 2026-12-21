@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -21,6 +22,7 @@ type Config struct {
 	MaxFileSizeMB      int64
 	AllowedOrigins     string
 	WorkerConcurrency  int
+	FileRetention      time.Duration
 }
 
 var AppConfig *Config
@@ -40,6 +42,10 @@ func Load() {
 	if err != nil || workerConcurrency < 1 {
 		log.Fatal("WORKER_CONCURRENCY must be a positive number")
 	}
+	retentionHours, err := strconv.Atoi(getEnv("FILE_RETENTION_HOURS", "24"))
+	if err != nil || retentionHours < 1 {
+		log.Fatal("FILE_RETENTION_HOURS must be a positive number")
+	}
 
 	AppConfig = &Config{
 		Port:               getEnv("PORT", "8000"),
@@ -54,6 +60,7 @@ func Load() {
 		MaxFileSizeMB:      maxSize,
 		AllowedOrigins:     getEnv("ALLOWED_ORIGINS", "http://localhost:8080,http://localhost:5173"),
 		WorkerConcurrency:  workerConcurrency,
+		FileRetention:      time.Duration(retentionHours) * time.Hour,
 	}
 
 	// Validate required fields

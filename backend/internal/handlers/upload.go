@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -117,7 +118,6 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	// Create job record
 	job := &models.Job{
 		UserID:           userID,
-		Status:           models.JobStatusQueued,
 		InputFormat:      inputFormat,
 		OutputFormat:     outputFormat,
 		OriginalFilename: file.Filename,
@@ -125,16 +125,13 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		FileSizeBytes:    file.Size,
 	}
 
-	if err := database.DB.Create(job).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create job"})
-		return
-	}
-
-	// Enqueue job to Redis for processing
-	if err := h.jobService.EnqueueJob(c.Request.Context(), job); err != nil {
-		log.Printf("Failed to enqueue job %s: %v", job.ID, err)
-		h.jobService.UpdateJobStatus(c.Request.Context(), job.ID, models.JobStatusFailed, "", "The conversion queue is unavailable")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to enqueue job"})
+	if err := h.jobService.Enqueue(c.Request.Context(), job); err != nil {
+		log.Printf("Failed to queue job: %v", err)
+		// Without a job, the cleanup would never find this file
+		if delErr := h.storage.Delete(context.WithoutCancel(c.Request.Context()), s3Key); delErr != nil {
+			log.Printf("Failed to delete orphaned upload: %v", delErr)
+		}
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Conversions are temporarily unavailable, please try again later"})
 		return
 	}
 

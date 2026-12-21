@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -8,21 +10,30 @@ import (
 	"github.com/AR10129/GoMorph/backend/internal/database"
 	"github.com/AR10129/GoMorph/backend/internal/middleware"
 	"github.com/AR10129/GoMorph/backend/internal/models"
+	"github.com/AR10129/GoMorph/backend/internal/services"
+	"github.com/AR10129/GoMorph/backend/internal/storage"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
-type HistoryHandler struct{}
+type HistoryHandler struct {
+	storage    *storage.S3Storage
+	jobService *services.JobService
+}
 
-func NewHistoryHandler() *HistoryHandler {
-	return &HistoryHandler{}
+func NewHistoryHandler(s3Storage *storage.S3Storage, jobService *services.JobService) *HistoryHandler {
+	return &HistoryHandler{
+		storage:    s3Storage,
+		jobService: jobService,
+	}
 }
 
 // HistoryStats represents conversion statistics
 type HistoryStats struct {
-	TotalConversions int64              `json:"total_conversions"`
-	TotalDataSizeMB  float64            `json:"total_data_size_mb"`
-	FormatBreakdown  map[string]int64   `json:"format_breakdown"`
+	TotalConversions int64               `json:"total_conversions"`
+	TotalDataSizeMB  float64             `json:"total_data_size_mb"`
+	FormatBreakdown  map[string]int64    `json:"format_breakdown"`
 	RecentActivity   []ConversionSummary `json:"recent_activity"`
 }
 
@@ -202,7 +213,22 @@ func (h *HistoryHandler) DeleteHistory(c *gin.Context) {
 		return
 	}
 
-	// Check ownership and delete
+	// Delete the files first: without the entry, the user couldn't try again
+	var entry models.ConversionHistory
+	err = database.DB.Preload("Job").Where("id = ? AND user_id = ?", historyID, userID).First(&entry).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "History not found"})
+		return
+	}
+	if err == nil {
+		err = h.jobService.DeleteFiles(c.Request.Context(), h.storage, &entry.Job)
+	}
+	if err != nil {
+		log.Printf("Failed to delete files of history entry %s: %v", historyID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete history"})
+		return
+	}
+
 	result := database.DB.Where("id = ? AND user_id = ?", historyID, userID).
 		Delete(&models.ConversionHistory{})
 

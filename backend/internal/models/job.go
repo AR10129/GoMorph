@@ -26,6 +26,9 @@ type Job struct {
 	OriginalS3Key    string     `gorm:"type:varchar(500)" json:"original_s3_key"`
 	ConvertedS3Key   string     `gorm:"type:varchar(500)" json:"converted_s3_key"`
 	FileSizeBytes    int64      `json:"file_size_bytes"`
+	Attempts         int        `gorm:"not null;default:0" json:"-"`
+	ServerID         *uuid.UUID `gorm:"type:uuid" json:"-"` // server that runs or ran the job
+	HeartbeatAt      *time.Time `json:"-"`                  // last sign of life from that server
 	ErrorMessage     string     `gorm:"type:text" json:"error_message,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`

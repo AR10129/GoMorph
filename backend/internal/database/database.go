@@ -28,23 +28,31 @@ func Connect(databaseURL string) error {
 		return err
 	}
 
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	sqlDB.SetMaxOpenConns(10)
+	// Drop idle connections before a serverless database suspends and breaks them
+	sqlDB.SetConnMaxIdleTime(2 * time.Minute)
+
 	log.Println(" Database connected successfully")
 	return nil
 }
 
 func Migrate() error {
 	log.Println("Running database migrations...")
-	
+
 	err := DB.AutoMigrate(
 		&models.User{},
 		&models.Job{},
 		&models.ConversionHistory{},
 	)
-	
+
 	if err != nil {
 		return err
 	}
-	
+
 	log.Println("Migrations completed successfully")
 	return nil
 }

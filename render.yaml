@@ -1,22 +1,37 @@
 services:
+  # Holds the job queue. The free plan loses its data on restarts, which is fine:
+  # the backend rebuilds the queue from the database.
+  - type: keyvalue
+    name: gomorph-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # only reachable from inside Render
+
   - type: web
     name: gomorph-backend
-    env: docker
+    runtime: docker
     rootDir: backend
     plan: free
     autoDeploy: true
     healthCheckPath: /health
     envVars:
+      # Neon connection string
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
-        sync: false
-      - key: REDIS_PASSWORD
-        sync: false
+        fromService:
+          type: keyvalue
+          name: gomorph-redis
+          property: connectionString
+      # Any long random string
       - key: JWT_SECRET
         sync: false
-      - key: AWS_REGION
+      # Cloudflare R2, through its S3-compatible API:
+      # https://<account-id>.r2.cloudflarestorage.com
+      - key: AWS_ENDPOINT_URL_S3
         sync: false
+      - key: AWS_REGION
+        value: auto
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
@@ -24,4 +39,7 @@ services:
       - key: AWS_S3_BUCKET
         sync: false
       - key: ALLOWED_ORIGINS
-        sync: false
+        value: https://go-morph.vercel.app
+      # The free plan has 512 MB of memory, enough for one conversion at a time
+      - key: WORKER_CONCURRENCY
+        value: "1"

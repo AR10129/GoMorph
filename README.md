@@ -4,7 +4,7 @@ A full-stack file conversion platform built with Go and React. Upload files in o
 
 ## Tech Stack
 
-**Backend:** Go, Gin, GORM, PostgreSQL, Redis, AWS S3  
+**Backend:** Go, Gin, GORM, PostgreSQL, Redis, S3-compatible storage  
 **Frontend:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui  
 **Infrastructure:** Docker Compose, FFmpeg, LibreOffice, Poppler, libarchive
 
@@ -12,8 +12,8 @@ A full-stack file conversion platform built with Go and React. Upload files in o
 
 - User authentication (register, login, JWT-based sessions)
 - Drag-and-drop file upload with format validation
-- Asynchronous conversion via Redis job queue and background workers
-- File storage on AWS S3 with presigned download URLs
+- Asynchronous conversion via a Redis job queue and background workers
+- File storage on S3 or Cloudflare R2 with presigned download URLs, deleted after 24 hours
 - Conversion history with stats and filtering
 - Supports 26 formats across 5 categories:
   - **Image:** png, jpg, webp, gif, svg (input only), pdf (output only)
@@ -58,7 +58,7 @@ goMorph/
 │   │   ├── models/          # GORM models (User, Job, ConversionHistory)
 │   │   ├── routes/          # Gin router setup
 │   │   ├── services/        # Business logic (auth, jobs, conversion)
-│   │   ├── storage/         # AWS S3 operations
+│   │   ├── storage/         # S3 operations
 │   │   └── worker/          # Background job processor
 │   └── go.mod
 ├── frontend/
@@ -68,14 +68,14 @@ goMorph/
 │   │   ├── lib/             # API client and utilities
 │   │   └── pages/           # Route pages
 │   └── package.json
-└── docker-compose.yml       # Backend, PostgreSQL and Redis services
+└── docker-compose.yml       # Backend, PostgreSQL and Redis
 ```
 
 ## Prerequisites
 
 - Node.js 18+
 - Docker and Docker Compose
-- AWS account with S3 bucket configured (or an S3-compatible service, by also setting `AWS_ENDPOINT_URL_S3`)
+- An AWS S3 bucket, or one on an S3-compatible service such as Cloudflare R2
 
 ## Setup
 
@@ -96,8 +96,11 @@ AWS_REGION=<your-region>
 AWS_ACCESS_KEY_ID=<your-access-key>
 AWS_SECRET_ACCESS_KEY=<your-secret-key>
 AWS_S3_BUCKET=<your-bucket-name>
+# Only for S3-compatible services. Cloudflare R2 also needs AWS_REGION=auto
+# AWS_ENDPOINT_URL_S3=https://<account-id>.r2.cloudflarestorage.com
 MAX_FILE_SIZE_MB=30
 WORKER_CONCURRENCY=2
+FILE_RETENTION_HOURS=24
 ALLOWED_ORIGINS=http://localhost:8080,http://localhost:5173
 ```
 
@@ -140,6 +143,16 @@ CGO_ENABLED=0 GOOS=linux go test -c -o conversion.test ./internal/services
 docker build -t gomorph-backend .
 docker run --rm -w /tmp -v "$PWD/conversion.test:/conversion.test" gomorph-backend /conversion.test
 ```
+
+## Deployment
+
+- **Frontend:** Vercel, with `frontend` as the root directory and `VITE_API_BASE_URL=https://<backend-host>/api`
+- **Backend:** Render, configured by `render.yaml`
+- **Database:** Neon (PostgreSQL)
+- **Queue:** Render Key Value (Redis-compatible)
+- **Files:** Cloudflare R2
+
+Run a single backend instance. Two may overlap briefly during a deploy: a server only takes over a running job once the other has stopped renewing it for two minutes.
 
 ## API Endpoints
 

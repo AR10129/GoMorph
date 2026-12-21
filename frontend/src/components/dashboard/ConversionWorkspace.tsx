@@ -184,6 +184,7 @@ export function ConversionWorkspace() {
           <p className="text-sm text-muted-foreground">
             or <span className="text-primary font-medium">browse</span> to select a file (up to {MAX_FILE_SIZE_MB} MB)
           </p>
+          <p className="text-xs text-muted-foreground mt-2">Files are deleted after 24 hours</p>
         </div>
       </div>
 

@@ -17,7 +17,7 @@ func TestJWTTokenGeneration(t *testing.T) {
 	}
 
 	authService := services.NewAuthService()
-	
+
 	// Create a test token
 	userID := uuid.New()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
@@ -49,7 +49,7 @@ func TestJWTTokenExpiration(t *testing.T) {
 	}
 
 	authService := services.NewAuthService()
-	
+
 	// Create an expired token
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"user_id": uuid.New().String(),
@@ -73,7 +73,7 @@ func TestJWTTokenInvalidSignature(t *testing.T) {
 	}
 
 	authService := services.NewAuthService()
-	
+
 	// Create a token with different secret
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"user_id": uuid.New().String(),

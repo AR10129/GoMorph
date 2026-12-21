@@ -11,10 +11,9 @@ import (
 	"github.com/AR10129/GoMorph/backend/internal/storage"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 )
 
-func SetupRouter(s3Storage *storage.S3Storage, redisClient *redis.Client) *gin.Engine {
+func SetupRouter(s3Storage *storage.S3Storage, jobService *services.JobService) *gin.Engine {
 	router := gin.Default()
 	allowedOrigins := parseAllowedOrigins(config.AppConfig.AllowedOrigins)
 
@@ -31,14 +30,11 @@ func SetupRouter(s3Storage *storage.S3Storage, redisClient *redis.Client) *gin.E
 	rateLimiter := middleware.NewRateLimiter(600*time.Millisecond, 20)
 	router.Use(rateLimiter.Middleware())
 
-	// Initialize services
-	jobService := services.NewJobService(redisClient)
-
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler()
 	uploadHandler := handlers.NewUploadHandler(s3Storage, jobService)
 	downloadHandler := handlers.NewDownloadHandler(s3Storage)
-	historyHandler := handlers.NewHistoryHandler()
+	historyHandler := handlers.NewHistoryHandler(s3Storage, jobService)
 
 	// API routes
 	api := router.Group("/api")

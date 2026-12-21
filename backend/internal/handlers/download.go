@@ -70,6 +70,11 @@ func (h *DownloadHandler) Download(c *gin.Context) {
 		return
 	}
 
+	if job.ConvertedS3Key == "" {
+		c.JSON(http.StatusGone, gin.H{"error": "This file was deleted, please convert it again"})
+		return
+	}
+
 	// Generate presigned URL (valid for 1 hour)
 	downloadURL, err := h.storage.GeneratePresignedURL(c.Request.Context(), job.ConvertedS3Key, downloadName(&job), 1*time.Hour)
 	if err != nil {
