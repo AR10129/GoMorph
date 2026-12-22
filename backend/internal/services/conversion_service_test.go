@@ -1,6 +1,7 @@
 package services
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -166,6 +168,35 @@ func TestTransparencyBecomesWhite(t *testing.T) {
 	pixel := command(t, "ffmpeg", "-loglevel", "error", "-i", out, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-")
 	if pixel[0] < 250 {
 		t.Errorf("transparent pixel became %d, want white", pixel[0])
+	}
+}
+
+func TestNonEnglishFileNamesInArchives(t *testing.T) {
+	requireTools(t)
+	names := []string{"résumé café.txt", "日本/メモ.txt", "हिंदी.txt"}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range names {
+		w, _ := zw.Create(name)
+		w.Write([]byte("content of " + name))
+	}
+	zw.Close()
+
+	path := filepath.Join(t.TempDir(), "names.zip")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"tar", "tar.gz", "7z"} {
+		out, err := convert(t, path, "zip", format)
+		if err != nil {
+			t.Fatalf("zip to %s: %v", format, err)
+		}
+		list := command(t, "bsdtar", "-tf", out)
+		for _, name := range names {
+			if !strings.Contains(list, name) {
+				t.Errorf("zip to %s: %q missing from %q", format, name, list)
+			}
+		}
 	}
 }
 
