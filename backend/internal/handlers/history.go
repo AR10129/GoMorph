@@ -106,6 +106,7 @@ func (h *HistoryHandler) GetHistory(c *gin.Context) {
 	// Get paginated results
 	var history []models.ConversionHistory
 	if err := query.
+		Preload("Job").
 		Order("converted_at DESC").
 		Limit(limit).
 		Offset(offset).
@@ -114,8 +115,25 @@ func (h *HistoryHandler) GetHistory(c *gin.Context) {
 		return
 	}
 
+	type entry struct {
+		models.ConversionHistory
+		OriginalFilename string `json:"original_filename"`
+		ErrorMessage     string `json:"error_message,omitempty"`
+		// Downloadable is false once the converted file has been deleted.
+		Downloadable bool `json:"downloadable"`
+	}
+	entries := make([]entry, len(history))
+	for i, h := range history {
+		entries[i] = entry{
+			ConversionHistory: h,
+			OriginalFilename:  h.Job.OriginalFilename,
+			ErrorMessage:      h.Job.ErrorMessage,
+			Downloadable:      h.Job.ConvertedS3Key != "" && h.Status == models.JobStatusCompleted,
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"history":     history,
+		"history":     entries,
 		"total_count": totalCount,
 		"limit":       limit,
 		"offset":      offset,

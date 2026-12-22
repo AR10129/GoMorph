@@ -8,10 +8,12 @@ import (
 )
 
 type User struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	Username  string    `gorm:"uniqueIndex" json:"username"`
-	Email     string    `gorm:"uniqueIndex;not null" json:"email"`
-	Password  string    `gorm:"not null" json:"-"`
+	ID       uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	Username string    `gorm:"uniqueIndex" json:"username"`
+	Email    string    `gorm:"uniqueIndex;not null" json:"email"`
+	Password string    `gorm:"not null" json:"-"`
+	// A guest converts without signing up. It has no password, so nobody can log in as it.
+	IsGuest   bool      `gorm:"not null;default:false;index" json:"is_guest"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

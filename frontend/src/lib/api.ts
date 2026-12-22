@@ -29,6 +29,10 @@ export interface Job {
 
 export interface ConversionHistory {
   id: string;
+  original_filename: string;
+  /** False once the converted file has been deleted. */
+  downloadable: boolean;
+  error_message?: string;
   user_id: string;
   job_id: string;
   input_format: string;
@@ -67,6 +71,16 @@ export class ApiError extends Error {
 
 class ApiService {
   private token: string | null = localStorage.getItem('token');
+  private guestStarting: Promise<void> | null = null;
+
+  /** A guest converts without an account; its token is kept like a user's. */
+  get isGuest() {
+    return !!this.token && localStorage.getItem('guest') === '1';
+  }
+
+  get hasSession() {
+    return !!this.token;
+  }
 
   /** Called when the server rejects a stored session. */
   onSessionExpired: () => void = () => {};
@@ -74,11 +88,29 @@ class ApiService {
   setToken(token: string) {
     this.token = token;
     localStorage.setItem('token', token);
+    localStorage.removeItem('guest');
   }
 
   clearToken() {
     this.token = null;
     localStorage.removeItem('token');
+    localStorage.removeItem('guest');
+  }
+
+  /** Starts a guest session if there is no session yet. */
+  async ensureSession() {
+    if (this.token) return;
+    this.guestStarting ??= this.request<{ token: string }>('/auth/guest', 'Could not start a session', {
+      method: 'POST',
+    })
+      .then(({ token }) => {
+        this.setToken(token);
+        localStorage.setItem('guest', '1');
+      })
+      .finally(() => {
+        this.guestStarting = null;
+      });
+    return this.guestStarting;
   }
 
   private async request<T>(path: string, fallbackError: string, options: RequestInit = {}): Promise<T> {
@@ -101,8 +133,12 @@ class ApiService {
     if (response.ok && data) return data as T;
 
     if (response.status === 401 && token && !path.startsWith('/auth/login')) {
+      const wasGuest = this.isGuest;
       this.onSessionExpired();
-      throw new ApiError('Your session has expired, please sign in again.', 401);
+      throw new ApiError(
+        wasGuest ? 'Your session ended. Please try again.' : 'Your session has expired, please sign in again.',
+        401
+      );
     }
     throw new ApiError(data?.error || fallbackError, response.status);
   }
@@ -120,15 +156,18 @@ class ApiService {
     });
   }
 
+  /** Signs in. A guest's conversions move to the account. */
   login(email: string, password: string) {
+    const guest_token = this.isGuest ? this.token : undefined;
     return this.request<LoginResponse>('/auth/login', 'Login failed', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, guest_token }),
     });
   }
 
   // Conversion
   async uploadFile(file: File, outputFormat: string): Promise<Job> {
+    await this.ensureSession();
     const formData = new FormData();
     formData.append('file', file);
     formData.append('output_format', outputFormat);

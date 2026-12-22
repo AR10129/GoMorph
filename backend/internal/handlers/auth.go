@@ -31,6 +31,8 @@ type RegisterRequest struct {
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
+	// GuestToken, if given, moves that guest's conversions to this account.
+	GuestToken string `json:"guest_token"`
 }
 
 // validationMessage turns validator errors into something users can act on
@@ -115,6 +117,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	if req.GuestToken != "" {
+		if err := h.authService.ClaimGuest(req.GuestToken, user.ID); err != nil && !errors.Is(err, services.ErrNotGuest) {
+			log.Printf("Moving guest conversions failed: %v", err) // the login itself worked
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{
@@ -122,6 +130,20 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			"username": user.Username,
 			"email":    user.Email,
 		},
+	})
+}
+
+// Guest creates an account for converting without signing up.
+func (h *AuthHandler) Guest(c *gin.Context) {
+	token, user, err := h.authService.CreateGuest()
+	if err != nil {
+		log.Printf("Creating a guest failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not start a session, please try again"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{
+		"token": token,
+		"user":  gin.H{"id": user.ID, "username": user.Username, "is_guest": true},
 	})
 }
 
@@ -145,5 +167,6 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		"user_id":  user.ID,
 		"username": user.Username,
 		"email":    user.Email,
+		"is_guest": user.IsGuest,
 	})
 }

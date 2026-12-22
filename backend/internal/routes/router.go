@@ -30,6 +30,9 @@ func SetupRouter(s3Storage *storage.S3Storage, jobService *services.JobService) 
 	rateLimiter := middleware.NewRateLimiter(600*time.Millisecond, 20)
 	router.Use(rateLimiter.Middleware())
 
+	guestLimiter := middleware.NewRateLimiter(20*time.Minute, 3)
+	guestCeiling := middleware.NewGlobalLimiter(30*time.Second, 120)
+
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler()
 	uploadHandler := handlers.NewUploadHandler(s3Storage, jobService)
@@ -44,6 +47,9 @@ func SetupRouter(s3Storage *storage.S3Storage, jobService *services.JobService) 
 		{
 			auth.POST("/register", authHandler.Register)
 			auth.POST("/login", authHandler.Login)
+			// Guest accounts are cheap to make, so each address gets few of them,
+			// and there is a ceiling for everyone together.
+			auth.POST("/guest", guestLimiter.Middleware(), guestCeiling.Middleware(), authHandler.Guest)
 		}
 
 		// Protected routes
