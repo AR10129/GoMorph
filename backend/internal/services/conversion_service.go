@@ -197,6 +197,24 @@ func (s *ConversionService) convertDocument(ctx context.Context, inputPath, outp
 	}
 
 	dir := filepath.Dir(outputPath)
+
+	// LibreOffice opens a PDF as a drawing, with each line of text in its own box.
+	// Word draws the page background over those boxes, so the text is hidden.
+	// pdf2docx rebuilds real paragraphs, and LibreOffice takes it from there.
+	if inputFormat == "pdf" {
+		docx := outputPath
+		if outputFormat != "docx" {
+			docx = filepath.Join(dir, "from-pdf.docx")
+		}
+		if err := run(ctx, "pdf2docx", "convert", inputPath, docx); err != nil {
+			return err
+		}
+		if outputFormat == "docx" {
+			return nil
+		}
+		inputPath, inputFormat = docx, "docx"
+	}
+
 	outDir := filepath.Join(dir, "libreoffice")
 
 	target := outputFormat
@@ -209,10 +227,7 @@ func (s *ConversionService) convertDocument(ctx context.Context, inputPath, outp
 		"-env:UserInstallation=file://" + filepath.ToSlash(filepath.Join(dir, "profile")),
 		"--headless", "--norestore",
 	}
-	switch inputFormat {
-	case "pdf":
-		args = append(args, "--infilter=writer_pdf_import")
-	case "txt":
+	if inputFormat == "txt" {
 		args = append(args, "--infilter=Text (encoded):UTF8")
 	}
 	args = append(args, "--convert-to", target, "--outdir", outDir, inputPath)

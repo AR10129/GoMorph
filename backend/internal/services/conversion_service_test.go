@@ -16,7 +16,7 @@ import (
 // See "Running the tests" in the README.
 func requireTools(t *testing.T) {
 	t.Helper()
-	for _, tool := range []string{"prlimit", "ffmpeg", "soffice", "pdftotext", "bsdtar"} {
+	for _, tool := range []string{"prlimit", "ffmpeg", "soffice", "pdftotext", "pdf2docx", "bsdtar"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
 		}
@@ -202,6 +202,7 @@ func TestRejectsBadFiles(t *testing.T) {
 		{"garbage video", "not a video", "mp4", "webm"},
 		{"garbage archive", "not an archive", "zip", "tar"},
 		{"garbage pdf", "not a pdf", "pdf", "txt"},
+		{"garbage pdf to docx", "not a pdf", "pdf", "docx"},
 		{"playlist disguised as video", "#EXTM3U\n#EXTINF:1,\nfile://" + secret + "\n#EXT-X-ENDLIST\n", "mp4", "avi"},
 		{"concat script disguised as video", "ffconcat version 1.0\nfile " + secret + "\n", "mp4", "avi"},
 	}
