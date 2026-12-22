@@ -24,14 +24,23 @@ type S3Storage struct {
 }
 
 func NewS3Storage() (*S3Storage, error) {
-	cfg, err := awsconfig.LoadDefaultConfig(context.TODO(),
+	return newS3Storage()
+}
+
+func newS3Storage(extraOptions ...func(*awsconfig.LoadOptions) error) (*S3Storage, error) {
+	options := append([]func(*awsconfig.LoadOptions) error{
 		awsconfig.WithRegion(config.AppConfig.AWSRegion),
 		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
 			config.AppConfig.AWSAccessKeyID,
 			config.AppConfig.AWSSecretAccessKey,
 			"",
 		)),
-	)
+		// Only send checksums when an operation requires them. Some S3-compatible
+		// services, such as Backblaze B2, reject the ones that are sent by default.
+		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
+		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
+	}, extraOptions...)
+	cfg, err := awsconfig.LoadDefaultConfig(context.TODO(), options...)
 	if err != nil {
 		return nil, fmt.Errorf("unable to load AWS config: %w", err)
 	}

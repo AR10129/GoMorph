@@ -13,7 +13,7 @@ A full-stack file conversion platform built with Go and React. Upload files in o
 - User authentication (register, login, JWT-based sessions)
 - Drag-and-drop file upload with format validation
 - Asynchronous conversion via a Redis job queue and background workers
-- File storage on S3 or Cloudflare R2 with presigned download URLs, deleted after 24 hours
+- File storage on S3 or Backblaze B2 with presigned download URLs, deleted after 24 hours
 - Conversion history with stats and filtering
 - Supports 26 formats across 5 categories:
   - **Image:** png, jpg, webp, gif, svg (input only), pdf (output only)
@@ -75,7 +75,7 @@ goMorph/
 
 - Node.js 18+
 - Docker and Docker Compose
-- An AWS S3 bucket, or one on an S3-compatible service such as Cloudflare R2
+- An AWS S3 bucket, or one on an S3-compatible service such as Backblaze B2
 
 ## Setup
 
@@ -96,8 +96,9 @@ AWS_REGION=<your-region>
 AWS_ACCESS_KEY_ID=<your-access-key>
 AWS_SECRET_ACCESS_KEY=<your-secret-key>
 AWS_S3_BUCKET=<your-bucket-name>
-# Only for S3-compatible services. Cloudflare R2 also needs AWS_REGION=auto
-# AWS_ENDPOINT_URL_S3=https://<account-id>.r2.cloudflarestorage.com
+# Only for S3-compatible services. For Backblaze B2, use the bucket's endpoint,
+# with the region it contains (here AWS_REGION=us-west-004):
+# AWS_ENDPOINT_URL_S3=https://s3.us-west-004.backblazeb2.com
 MAX_FILE_SIZE_MB=30
 WORKER_CONCURRENCY=2
 FILE_RETENTION_HOURS=24
@@ -150,7 +151,7 @@ docker run --rm -w /tmp -v "$PWD/conversion.test:/conversion.test" gomorph-backe
 - **Backend:** Render, configured by `render.yaml`
 - **Database:** Neon (PostgreSQL)
 - **Queue:** Render Key Value (Redis-compatible)
-- **Files:** Cloudflare R2
+- **Files:** Backblaze B2
 
 Run a single backend instance. Two may overlap briefly during a deploy: a server only takes over a running job once the other has stopped renewing it for two minutes.
 

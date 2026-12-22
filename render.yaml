@@ -26,12 +26,12 @@ services:
       # Any long random string
       - key: JWT_SECRET
         sync: false
-      # Cloudflare R2, through its S3-compatible API:
-      # https://<account-id>.r2.cloudflarestorage.com
+      # Backblaze B2, through its S3-compatible API, e.g.
+      # https://s3.us-west-004.backblazeb2.com with AWS_REGION=us-west-004
       - key: AWS_ENDPOINT_URL_S3
         sync: false
       - key: AWS_REGION
-        value: auto
+        sync: false
       - key: AWS_ACCESS_KEY_ID
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
