@@ -157,8 +157,7 @@ func (s *ConversionService) convertVideo(ctx context.Context, inputPath, outputP
 	switch outputFormat {
 	case "webm": // WebM only allows VP8/VP9/AV1 video with Vorbis/Opus audio
 		args = append(args,
-			// With only a fraction of a CPU, libvpx's extra threads make it many times slower
-			"-c:v", "libvpx", "-threads", "1", "-deadline", "realtime", "-cpu-used", "5", "-crf", "20", "-b:v", "2M",
+			"-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "5", "-crf", "20", "-b:v", "2M",
 			"-c:a", "libopus", "-b:a", "128k")
 	case "avi": // AAC in AVI is poorly supported by players
 		args = append(args,
@@ -287,7 +286,12 @@ func ffmpeg(ctx context.Context, inputPath, outputPath string, options ...string
 	args := []string{
 		"-hide_banner", "-nostdin", "-loglevel", "error", "-y",
 		"-protocol_whitelist", "file", "-format_whitelist", ffmpegInputFormats,
+		// The server shows ffmpeg every core of the host, but has only a fraction of
+		// one CPU and 512 MB. A thread per core makes encoding slower, and at 1080p
+		// it used about 1 GB of memory, so the server was restarted.
+		"-threads", "1",
 		"-i", inputPath,
+		"-threads", "1",
 	}
 	args = append(args, options...)
 	args = append(args, outputPath)
