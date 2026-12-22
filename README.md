@@ -20,8 +20,6 @@ GoMorph is styled like a xerox zine: grey photocopy paper, black ink and a singl
 |---|---|
 | ![Supported formats](docs/screenshots/formats.png) | ![Home page on a phone](docs/screenshots/mobile.jpg) |
 
-The styling stays out of the way of the parts you use: buttons, form fields and messages are plain and high-contrast. It works with a keyboard and screen readers, and it respects reduced motion.
-
 ## Features
 
 - **Convert without an account.** A guest session starts on your first conversion. Guests can convert 10 files a day.
