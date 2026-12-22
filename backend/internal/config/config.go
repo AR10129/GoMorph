@@ -22,6 +22,7 @@ type Config struct {
 	MaxFileSizeMB      int64
 	AllowedOrigins     string
 	WorkerConcurrency  int
+	MaxVideoSeconds    int
 	FileRetention      time.Duration
 }
 
@@ -42,6 +43,11 @@ func Load() {
 	if err != nil || workerConcurrency < 1 {
 		log.Fatal("WORKER_CONCURRENCY must be a positive number")
 	}
+	// 0 removes the limit
+	maxVideoSeconds, err := strconv.Atoi(getEnv("MAX_VIDEO_SECONDS", "30"))
+	if err != nil || maxVideoSeconds < 0 {
+		log.Fatal("MAX_VIDEO_SECONDS must be a number, or 0 for no limit")
+	}
 	retentionHours, err := strconv.Atoi(getEnv("FILE_RETENTION_HOURS", "24"))
 	if err != nil || retentionHours < 1 {
 		log.Fatal("FILE_RETENTION_HOURS must be a positive number")
@@ -60,6 +66,7 @@ func Load() {
 		MaxFileSizeMB:      maxSize,
 		AllowedOrigins:     getEnv("ALLOWED_ORIGINS", "http://localhost:8080,http://localhost:5173"),
 		WorkerConcurrency:  workerConcurrency,
+		MaxVideoSeconds:    maxVideoSeconds,
 		FileRetention:      time.Duration(retentionHours) * time.Hour,
 	}
 

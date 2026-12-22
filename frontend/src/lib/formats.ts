@@ -32,12 +32,35 @@ const aliases: Record<string, string> = {
 
 export const MAX_FILE_SIZE_MB = 30;
 
+/** Keep in sync with MAX_VIDEO_SECONDS on the backend. */
+export const MAX_VIDEO_SECONDS = 30;
+
 export function detectFormat(filename: string): string {
   const name = filename.toLowerCase();
   if (name.endsWith('.tar.gz') || name.endsWith('.tar.gzip')) return 'tar.gz';
   const dot = name.lastIndexOf('.');
   const ext = dot === -1 ? '' : name.slice(dot + 1);
   return aliases[ext] ?? ext;
+}
+
+export function isVideo(filename: string): boolean {
+  return categories.video.inputs.includes(detectFormat(filename));
+}
+
+/** A video's length in seconds, or null if the browser can't read it. */
+export function videoDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const done = (seconds: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(seconds !== null && Number.isFinite(seconds) ? seconds : null);
+    };
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => done(video.duration);
+    video.onerror = () => done(null);
+    video.src = url;
+  });
 }
 
 /** Formats a file can be converted to. Empty if the file isn't supported. */

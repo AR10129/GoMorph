@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,10 +28,14 @@ const maxOutputBytes = 500 * 1024 * 1024
 const ffmpegInputFormats = "mov,matroska,webm,avi,mp3,wav,flac,aac,ogg,gif," +
 	"png_pipe,jpeg_pipe,webp_pipe,svg_pipe,image2"
 
-type ConversionService struct{}
+type ConversionService struct {
+	// maxVideoSeconds is the longest video that can be converted, or 0 for no limit.
+	// Video conversions are slow, so long ones would run into the job timeout.
+	maxVideoSeconds int
+}
 
-func NewConversionService() *ConversionService {
-	return &ConversionService{}
+func NewConversionService(maxVideoSeconds int) *ConversionService {
+	return &ConversionService{maxVideoSeconds: maxVideoSeconds}
 }
 
 // Convert converts inputPath to outputPath. Both must live in a scratch
@@ -133,6 +138,16 @@ func imageToPDF(jpgPath, outputPath string) error {
 }
 
 func (s *ConversionService) convertVideo(ctx context.Context, inputPath, outputPath, outputFormat string) error {
+	if s.maxVideoSeconds > 0 {
+		seconds, err := duration(ctx, inputPath)
+		if err != nil {
+			return err
+		}
+		if seconds > float64(s.maxVideoSeconds) {
+			return fmt.Errorf("videos can be at most %d seconds long", s.maxVideoSeconds)
+		}
+	}
+
 	args := []string{
 		"-map", "0:v:0", "-map", "0:a:0?",
 		// yuv420p needs even dimensions, and is what most players support.
@@ -142,7 +157,8 @@ func (s *ConversionService) convertVideo(ctx context.Context, inputPath, outputP
 	switch outputFormat {
 	case "webm": // WebM only allows VP8/VP9/AV1 video with Vorbis/Opus audio
 		args = append(args,
-			"-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "5", "-crf", "20", "-b:v", "2M",
+			// With only a fraction of a CPU, libvpx's extra threads make it many times slower
+			"-c:v", "libvpx", "-threads", "1", "-deadline", "realtime", "-cpu-used", "5", "-crf", "20", "-b:v", "2M",
 			"-c:a", "libopus", "-b:a", "128k")
 	case "avi": // AAC in AVI is poorly supported by players
 		args = append(args,
@@ -276,6 +292,23 @@ func ffmpeg(ctx context.Context, inputPath, outputPath string, options ...string
 	args = append(args, options...)
 	args = append(args, outputPath)
 	return run(ctx, "ffmpeg", args...)
+}
+
+// duration returns the length of a media file in seconds, or 0 if it's unknown.
+func duration(ctx context.Context, path string) (float64, error) {
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error",
+		"-protocol_whitelist", "file", "-format_whitelist", ffmpegInputFormats,
+		"-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path)
+	output, err := cmd.Output()
+	if err != nil {
+		log.Printf("ffprobe failed: %v", err)
+		return 0, errors.New("the file could not be converted, it may be damaged or not match its extension")
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
+	if err != nil {
+		return 0, nil // e.g. "N/A": the job timeout still applies
+	}
+	return seconds, nil
 }
 
 // run executes a tool. Its output goes to the server log, while the returned

@@ -72,7 +72,7 @@ func convert(t *testing.T, input, inputFormat, outputFormat string) (string, err
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "output."+outputFormat)
-	return out, NewConversionService().Convert(ctx, in, out, inputFormat, outputFormat)
+	return out, NewConversionService(0).Convert(ctx, in, out, inputFormat, outputFormat)
 }
 
 func TestEveryConversion(t *testing.T) {
@@ -213,5 +213,30 @@ func TestRejectsBadFiles(t *testing.T) {
 				t.Error("expected an error")
 			}
 		})
+	}
+}
+
+func TestVideoLengthLimit(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	dir := t.TempDir()
+	video := filepath.Join(dir, "input.mp4")
+	command(t, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=64x64:rate=10", "-pix_fmt", "yuv420p", video)
+	ctx := context.Background()
+
+	out := filepath.Join(dir, "short.mkv")
+	err := NewConversionService(2).Convert(ctx, video, out, "mp4", "mkv")
+	if err == nil || err.Error() != "videos can be at most 2 seconds long" {
+		t.Errorf("3 second video with a 2 second limit: got %v", err)
+	}
+	if _, statErr := os.Stat(out); statErr == nil {
+		t.Error("a rejected video was converted anyway")
+	}
+
+	if err := NewConversionService(4).Convert(ctx, video, filepath.Join(dir, "ok.mkv"), "mp4", "mkv"); err != nil {
+		t.Errorf("3 second video with a 4 second limit: %v", err)
 	}
 }

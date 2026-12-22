@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectFormat, getOutputFormats } from '../lib/formats';
+import { detectFormat, getOutputFormats, isVideo } from '../lib/formats';
 
 describe('detectFormat', () => {
   it.each([
@@ -28,5 +28,16 @@ describe('getOutputFormats', () => {
   it('returns nothing for unsupported files', () => {
     expect(getOutputFormats('setup.exe')).toEqual([]);
     expect(getOutputFormats('README')).toEqual([]);
+  });
+});
+
+describe('isVideo', () => {
+  it.each([
+    ['clip.MP4', true],
+    ['clip.mkv', true],
+    ['song.mp3', false],
+    ['photo.gif', false],
+  ])('%s -> %s', (name, expected) => {
+    expect(isVideo(name)).toBe(expected);
   });
 });

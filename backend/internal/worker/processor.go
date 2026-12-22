@@ -26,7 +26,7 @@ type Processor struct {
 func NewProcessor(jobService *services.JobService, s3Storage *storage.S3Storage, cfg *config.Config) *Processor {
 	return &Processor{
 		jobService:        jobService,
-		conversionService: services.NewConversionService(),
+		conversionService: services.NewConversionService(cfg.MaxVideoSeconds),
 		s3Storage:         s3Storage,
 		cfg:               cfg,
 	}

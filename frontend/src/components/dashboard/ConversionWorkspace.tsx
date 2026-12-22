@@ -5,7 +5,7 @@ import { Upload, File, X, ArrowRight, Check, Loader2, Download, AlertCircle } fr
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { api, Job } from '../../lib/api';
-import { getOutputFormats, MAX_FILE_SIZE_MB } from '../../lib/formats';
+import { getOutputFormats, isVideo, MAX_FILE_SIZE_MB, MAX_VIDEO_SECONDS, videoDuration } from '../../lib/formats';
 import { formatSize } from '../../lib/utils';
 
 const POLL_INTERVAL_MS = 2000;
@@ -36,7 +36,7 @@ export function ConversionWorkspace() {
     setCurrentJob(null);
   };
 
-  const onDrop = useCallback((acceptedFiles: File[], rejections: FileRejection[]) => {
+  const onDrop = useCallback(async (acceptedFiles: File[], rejections: FileRejection[]) => {
     if (rejections.length > 0) {
       const code = rejections[0].errors[0]?.code;
       setError(
@@ -54,6 +54,14 @@ export function ConversionWorkspace() {
     if (getOutputFormats(file.name).length === 0) {
       setError(`"${file.name}" is not a supported file type.`);
       return;
+    }
+    // The server checks this too, for formats the browser can't play
+    if (isVideo(file.name)) {
+      const seconds = await videoDuration(file);
+      if (seconds !== null && seconds > MAX_VIDEO_SECONDS) {
+        setError(`Videos can be at most ${MAX_VIDEO_SECONDS} seconds long. This one is ${Math.round(seconds)} seconds.`);
+        return;
+      }
     }
 
     setUploadedFiles([{ file, id: crypto.randomUUID() }]);
@@ -184,7 +192,9 @@ export function ConversionWorkspace() {
           <p className="text-sm text-muted-foreground">
             or <span className="text-primary font-medium">browse</span> to select a file (up to {MAX_FILE_SIZE_MB} MB)
           </p>
-          <p className="text-xs text-muted-foreground mt-2">Files are deleted after 24 hours</p>
+          <p className="text-xs text-muted-foreground mt-2">
+            Videos up to {MAX_VIDEO_SECONDS} seconds. Files are deleted after 24 hours.
+          </p>
         </div>
       </div>
 
