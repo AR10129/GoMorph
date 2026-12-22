@@ -101,7 +101,7 @@ AWS_S3_BUCKET=<your-bucket-name>
 # AWS_ENDPOINT_URL_S3=https://s3.us-west-004.backblazeb2.com
 MAX_FILE_SIZE_MB=30
 WORKER_CONCURRENCY=2
-MAX_VIDEO_SECONDS=30 # longest video that can be converted, 0 for no limit
+MAX_VIDEO_SECONDS=60 # longest video that can be converted, 0 for no limit
 FILE_RETENTION_HOURS=24
 ALLOWED_ORIGINS=http://localhost:8080,http://localhost:5173
 ```

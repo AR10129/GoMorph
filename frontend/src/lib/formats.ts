@@ -33,7 +33,7 @@ const aliases: Record<string, string> = {
 export const MAX_FILE_SIZE_MB = 30;
 
 /** Keep in sync with MAX_VIDEO_SECONDS on the backend. */
-export const MAX_VIDEO_SECONDS = 30;
+export const MAX_VIDEO_SECONDS = 60;
 
 export function detectFormat(filename: string): string {
   const name = filename.toLowerCase();

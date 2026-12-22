@@ -44,7 +44,7 @@ func Load() {
 		log.Fatal("WORKER_CONCURRENCY must be a positive number")
 	}
 	// 0 removes the limit
-	maxVideoSeconds, err := strconv.Atoi(getEnv("MAX_VIDEO_SECONDS", "30"))
+	maxVideoSeconds, err := strconv.Atoi(getEnv("MAX_VIDEO_SECONDS", "60"))
 	if err != nil || maxVideoSeconds < 0 {
 		log.Fatal("MAX_VIDEO_SECONDS must be a number, or 0 for no limit")
 	}
