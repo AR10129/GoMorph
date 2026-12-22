@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectFormat, getOutputFormats, isVideo } from '../lib/formats';
+import { convertedName, detectFormat, getOutputFormats, isVideo } from '../lib/formats';
 
 describe('detectFormat', () => {
   it.each([
@@ -39,5 +39,17 @@ describe('isVideo', () => {
     ['photo.gif', false],
   ])('%s -> %s', (name, expected) => {
     expect(isVideo(name)).toBe(expected);
+  });
+});
+
+describe('convertedName', () => {
+  it.each([
+    ['photo.jpeg', 'png', 'photo.png'],
+    ['backup.tgz', 'zip', 'backup.zip'],
+    ['backup.tar.gz', 'zip', 'backup.zip'],
+    ['my.report.v2.pdf', 'docx', 'my.report.v2.docx'],
+    ['.pdf', 'txt', 'file.txt'],
+  ])('%s to %s is %s', (name, format, expected) => {
+    expect(convertedName(name, format)).toBe(expected);
   });
 });

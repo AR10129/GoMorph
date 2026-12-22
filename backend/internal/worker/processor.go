@@ -185,6 +185,11 @@ func (p *Processor) cleanUp(ctx context.Context) {
 
 	for {
 		p.deleteExpiredFiles(ctx)
+		if n, err := services.NewAuthService().DeleteOldGuests(); err != nil {
+			log.Printf("Failed to delete old guests: %v", err)
+		} else if n > 0 {
+			log.Printf("Deleted %d old guests", n)
+		}
 		select {
 		case <-ctx.Done():
 			return

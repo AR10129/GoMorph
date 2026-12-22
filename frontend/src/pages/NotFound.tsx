@@ -1,26 +1,24 @@
-import { useNavigate, useLocation } from "react-router-dom";
-import { useEffect } from "react";
-import { Button } from "../components/ui/button";
+import { Link } from 'react-router-dom';
+import { Layout } from '../components/layout/Layout';
+import { Ransom, Stamp } from '../components/zine/Zine';
 
-const NotFound = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  useEffect(() => {
-    console.error("404 Error: User attempted to access non-existent route:", location.pathname);
-  }, [location.pathname]);
-
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <div className="text-center">
-        <h1 className="mb-4 text-4xl font-bold">404</h1>
-        <p className="mb-4 text-xl text-muted-foreground">Oops! Page not found</p>
-        <Button onClick={() => navigate('/')} className="mt-4">
-          Return to Home
-        </Button>
-      </div>
-    </div>
-  );
-};
+const NotFound = () => (
+  <Layout>
+    <section className="container flex flex-col items-center py-24 text-center">
+      <Stamp tone="failed" className="-rotate-6 text-3xl">
+        404
+      </Stamp>
+      <Ransom
+        as="h1"
+        className="mt-10 justify-center text-4xl sm:text-6xl"
+        words={[['PAGE', 'ink'], ['missing', 'serif'], ['from', 'serif'], ['the', 'red'], ['ZINE', 'box']]}
+      />
+      <p className="mt-8 max-w-sm font-type text-ink-soft">Someone tore this page out. The converter is still there.</p>
+      <Link to="/" className="btn-ink mt-8">
+        Back to the front page
+      </Link>
+    </section>
+  </Layout>
+);
 
 export default NotFound;

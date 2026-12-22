@@ -102,7 +102,8 @@ func (rl *RateLimiter) cleanupVisitors() {
 		rl.mu.Lock()
 		for ip, v := range rl.visitors {
 			v.mu.Lock()
-			if time.Since(v.lastSeen) > 10*time.Minute {
+			// Only forget visitors whose bucket would be full again anyway
+			if time.Since(v.lastSeen) > max(10*time.Minute, rl.rate*time.Duration(rl.burst)) {
 				delete(rl.visitors, ip)
 			}
 			v.mu.Unlock()

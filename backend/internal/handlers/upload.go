@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 	"unicode/utf8"
 
 	"github.com/AR10129/GoMorph/backend/internal/config"
@@ -18,15 +19,20 @@ import (
 	"github.com/google/uuid"
 )
 
+// GuestDailyConversions is how many files a guest can convert in 24 hours.
+const GuestDailyConversions = 10
+
 type UploadHandler struct {
-	storage    *storage.S3Storage
-	jobService *services.JobService
+	storage     *storage.S3Storage
+	jobService  *services.JobService
+	authService *services.AuthService
 }
 
 func NewUploadHandler(s3Storage *storage.S3Storage, jobService *services.JobService) *UploadHandler {
 	return &UploadHandler{
-		storage:    s3Storage,
-		jobService: jobService,
+		storage:     s3Storage,
+		jobService:  jobService,
+		authService: services.NewAuthService(),
 	}
 }
 
@@ -45,6 +51,20 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
+	}
+
+	if guest, err := h.authService.IsGuest(userID); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Your session has ended, please reload the page"})
+		return
+	} else if guest {
+		var recent int64
+		database.DB.Model(&models.Job{}).
+			Where("user_id = ? AND created_at > ?", userID, time.Now().Add(-24*time.Hour)).Count(&recent)
+		if recent >= GuestDailyConversions {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": fmt.Sprintf(
+				"Guests can convert %d files a day. Sign up for free to convert more.", GuestDailyConversions)})
+			return
+		}
 	}
 
 	// Reject oversized requests while reading them, not after buffering them to disk.

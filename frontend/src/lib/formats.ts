@@ -1,7 +1,7 @@
 // Keep in sync with backend/internal/services/formats.go.
 // SVG and RAR are input-only: raster images can't become real vectors, and RAR
 // archives can only be created by proprietary tools.
-const categories = {
+export const CATEGORIES = {
   image: {
     inputs: ['png', 'jpg', 'webp', 'gif', 'svg'],
     outputs: ['png', 'jpg', 'webp', 'gif', 'pdf'],
@@ -44,7 +44,7 @@ export function detectFormat(filename: string): string {
 }
 
 export function isVideo(filename: string): boolean {
-  return categories.video.inputs.includes(detectFormat(filename));
+  return CATEGORIES.video.inputs.includes(detectFormat(filename));
 }
 
 /** A video's length in seconds, or null if the browser can't read it. */
@@ -66,6 +66,12 @@ export function videoDuration(file: File): Promise<number | null> {
 /** Formats a file can be converted to. Empty if the file isn't supported. */
 export function getOutputFormats(filename: string): string[] {
   const input = detectFormat(filename);
-  const category = Object.values(categories).find(({ inputs }) => inputs.includes(input));
+  const category = Object.values(CATEGORIES).find(({ inputs }) => inputs.includes(input));
   return category ? category.outputs.filter((format) => format !== input) : [];
+}
+
+/** The name the converted file is saved under. */
+export function convertedName(name: string, format: string) {
+  const base = name.replace(/\.(tar\.gz|tar\.gzip|[^.]+)$/i, '');
+  return `${base || 'file'}.${format}`;
 }
