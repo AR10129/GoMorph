@@ -178,4 +178,4 @@ Run a single backend instance. Two may overlap briefly during a deploy: a server
 
 ## License
 
-MIT
+[MIT](LICENSE)
