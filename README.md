@@ -4,6 +4,8 @@
 
 **Live:** [go-morph.vercel.app](https://go-morph.vercel.app)
 
+[![Watch the 47-second GoMorph demo on YouTube](docs/screenshots/demo-video.jpg)](https://youtu.be/qVWs0IuOmYQ)
+
 ![GoMorph home page](docs/screenshots/landing.jpg)
 
 > **Renovated.** GoMorph started out as a dark, glossy app with 3D shapes that you had to sign up for before converting anything. It has since been rebuilt as a photocopied zine that converts straight from the home page. [See how it used to look ↓](#before-the-makeover)
