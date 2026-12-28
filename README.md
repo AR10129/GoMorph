@@ -1,77 +1,37 @@
 # GoMorph
 
-**Swap any file for another one.** GoMorph converts documents, images, video, audio and archives. Drop a file in, pick a format, download the copy. No sign-up needed.
+GoMorph is a free web app that converts documents, images, video, audio and archives between 26 formats. No account is needed.
 
 **Live:** [go-morph.vercel.app](https://go-morph.vercel.app)
 
-**See it in action:** watch the 47-second demo.
+**Demo:** see it in action in 47 seconds.
 
 [![Watch the 47-second GoMorph demo on YouTube](docs/screenshots/demo-video.jpg)](https://youtu.be/qVWs0IuOmYQ)
 
-> **Renovated.** GoMorph started out as a dark, glossy app with 3D shapes that you had to sign up for before converting anything. It has since been rebuilt as a photocopied zine that converts straight from the home page. [See how it used to look ↓](#before-the-makeover)
-
-## The look
-
-GoMorph is styled like a xerox zine: grey photocopy paper, black ink and a single red-orange. Headings are pasted together from cut-out letters, sheets are taped onto the page, and finished files get a rubber stamp.
-
 ## Features
 
-- **Convert without an account.** A guest session starts on your first conversion. Guests can convert 10 files a day.
-- **Accounts are optional.** Sign up for more conversions and a lasting history. Files you converted as a guest move into your new account.
-- **History** with file names, downloads and stats, filtered by status. Deleting asks for confirmation.
-- **Asynchronous conversion** through a Redis job queue and background workers.
+- **No account needed.** A guest session starts with the first conversion and allows 10 files a day.
+- **Optional accounts** with higher limits and a lasting history. Files converted as a guest move into the new account.
+- **Conversion history** with file names, status filters, statistics, downloads and deletion.
+- **Asynchronous processing** through a Redis job queue and background workers.
 - **Private, short-lived files** on S3-compatible storage, downloaded through presigned URLs and deleted after 24 hours.
-- **Limits that keep it running free:** 30 MB a file, videos up to 60 seconds, and rate limits on new guest sessions.
-- **26 formats** across 5 categories:
-  - **Image:** png, jpg, webp, gif, svg (input only), pdf (output only)
-  - **Video:** mp4, avi, mov, mkv, webm
-  - **Audio:** mp3, wav, flac, aac, ogg
-  - **Document:** pdf, docx, txt, rtf, odt
-  - **Archive:** zip, 7z, tar, tar.gz, rar and gz (input only)
+- **Usage limits:** 30 MB per file, 60 seconds per video, and rate limits on new guest sessions.
+
+## Supported formats
+
+| Category | Input and output | Input only | Output only |
+|----------|------------------|------------|-------------|
+| Document | pdf, docx, txt, rtf, odt | | |
+| Image | png, jpg, webp, gif | svg | pdf |
+| Video | mp4, avi, mov, mkv, webm | | |
+| Audio | mp3, wav, flac, aac, ogg | | |
+| Archive | zip, 7z, tar, tar.gz | rar, gz | |
 
 ## Tech stack
 
 - **Backend:** Go, Gin, GORM, PostgreSQL, Redis, S3-compatible storage
 - **Conversion tools:** FFmpeg, LibreOffice, pdf2docx, Poppler, libarchive
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS. No component or animation library: the dialog, drag-and-drop and animations use the browser's own features.
-- **Fonts:** Rubik Mono One, Instrument Serif, Courier Prime (self-hosted through Fontsource)
-
-The frontend ships about 64 KB of JavaScript and 6 KB of CSS, gzipped.
-
-## Before the makeover
-
-The first GoMorph was a dark purple app with orange and teal accents and floating 3D shapes made with three.js. It used a full shadcn/ui component kit, plus framer-motion and gsap for animation. You had to create an account before you could convert a file.
-
-| | Then | Now |
-|---|---|---|
-| Look | Dark purple, gradients, 3D shapes | Photocopied zine on grey paper |
-| Converting | Sign up first | Straight from the home page |
-| Frontend packages | 55 | 8 |
-| Conversion history | Formats only | File names, downloads, delete confirmation |
-| Phone | Long page, cut-off history table | Converter near the top, history as cards |
-
-<details>
-<summary><b>Screenshots of the old GoMorph</b></summary>
-
-**Landing page**
-
-![Old landing page](docs/screenshots/before/landing-page.png)
-
-![Old landing page, scrolled](docs/screenshots/before/landing-page-scroll.png)
-
-**Sign-up**
-
-![Old sign-up window](docs/screenshots/before/signup-window.png)
-
-**Conversion workspace**
-
-![Old conversion workspace](docs/screenshots/before/conversion-workspace.png)
-
-**Conversion history**
-
-![Old conversion history](docs/screenshots/before/conversion-history.png)
-
-</details>
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS
 
 ## Project structure
 
@@ -96,12 +56,12 @@ goMorph/
 │   │   │   ├── auth/        # Sign-in and sign-up dialog
 │   │   │   ├── convert/     # The converter
 │   │   │   ├── layout/      # Navigation and footer
-│   │   │   └── zine/        # Cut-out headings, taped sheets, stamps
+│   │   │   └── zine/        # Shared UI components
 │   │   ├── contexts/        # Session (guest or account)
 │   │   ├── lib/             # API client, formats and helpers
 │   │   └── pages/           # Home, history and 404
 │   └── package.json
-├── docs/screenshots/        # Current screenshots, and the old ones in before/
+├── docs/screenshots/        # Demo card and screenshots
 └── docker-compose.yml       # Backend, PostgreSQL and Redis
 ```
 
