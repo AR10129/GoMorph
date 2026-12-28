@@ -4,23 +4,15 @@
 
 **Live:** [go-morph.vercel.app](https://go-morph.vercel.app)
 
-[![Watch the 47-second GoMorph demo on YouTube](docs/screenshots/demo-video.jpg)](https://youtu.be/qVWs0IuOmYQ)
+**See it in action:** watch the 47-second demo.
 
-![GoMorph home page](docs/screenshots/landing.jpg)
+[![Watch the 47-second GoMorph demo on YouTube](docs/screenshots/demo-video.jpg)](https://youtu.be/qVWs0IuOmYQ)
 
 > **Renovated.** GoMorph started out as a dark, glossy app with 3D shapes that you had to sign up for before converting anything. It has since been rebuilt as a photocopied zine that converts straight from the home page. [See how it used to look ↓](#before-the-makeover)
 
 ## The look
 
 GoMorph is styled like a xerox zine: grey photocopy paper, black ink and a single red-orange. Headings are pasted together from cut-out letters, sheets are taped onto the page, and finished files get a rubber stamp.
-
-| The converter | Signing up |
-|---|---|
-| ![Converter with a PDF ready to become a DOCX](docs/screenshots/converter.png) | ![Sign-up dialog](docs/screenshots/signup.png) |
-
-| What it converts | On a phone |
-|---|---|
-| ![Supported formats](docs/screenshots/formats.png) | ![Home page on a phone](docs/screenshots/mobile.jpg) |
 
 ## Features
 
