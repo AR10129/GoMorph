@@ -52,9 +52,10 @@ func main() {
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
 		log.Println("Warning: Redis is unreachable, conversions are unavailable:", err)
 	}
-	waitingOptions := *redisClient.Options()
-	waitingOptions.MaxRetries = -1 // JobService explains why
-	waitingClient := redis.NewClient(&waitingOptions)
+	waitingClient, err := newWaitingRedisClient(config.AppConfig.RedisURL, config.AppConfig.RedisPassword)
+	if err != nil {
+		log.Fatal("Invalid REDIS_URL:", err)
+	}
 	jobService := services.NewJobService(redisClient, waitingClient)
 
 	// Setup router
@@ -116,14 +117,31 @@ func main() {
 	log.Println(" Server stopped")
 }
 
-// newRedisClient accepts both redis:// (or rediss://) URLs and plain host:port addresses
 func newRedisClient(url, password string) (*redis.Client, error) {
-	options := &redis.Options{Addr: url, Password: password}
-	if strings.Contains(url, "://") {
-		var err error
-		if options, err = redis.ParseURL(url); err != nil {
-			return nil, err
-		}
+	options, err := redisOptions(url, password)
+	if err != nil {
+		return nil, err
 	}
 	return redis.NewClient(options), nil
+}
+
+// newWaitingRedisClient makes the client that waits for jobs. It never retries;
+// JobService explains why. Its options are built from scratch: options taken from
+// another client share that client's notification handlers, and NewClient panics
+// when it registers them a second time.
+func newWaitingRedisClient(url, password string) (*redis.Client, error) {
+	options, err := redisOptions(url, password)
+	if err != nil {
+		return nil, err
+	}
+	options.MaxRetries = -1
+	return redis.NewClient(options), nil
+}
+
+// redisOptions accepts both redis:// (or rediss://) URLs and plain host:port addresses
+func redisOptions(url, password string) (*redis.Options, error) {
+	if strings.Contains(url, "://") {
+		return redis.ParseURL(url)
+	}
+	return &redis.Options{Addr: url, Password: password}, nil
 }
