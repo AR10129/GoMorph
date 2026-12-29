@@ -36,7 +36,7 @@ GoMorph is a free web app that converts documents, images, video, audio and arch
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     Browser["React app"] -->|upload, job status| API["Go API"]
     Browser -->|"download (presigned URL)"| Files[("S3 storage")]
     API -->|original file| Files
