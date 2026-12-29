@@ -33,6 +33,27 @@ GoMorph is a free web app that converts documents, images, video, audio and arch
 - **Conversion tools:** FFmpeg, LibreOffice, pdf2docx, Poppler, libarchive
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["React app"] -->|upload, job status| API["Go API"]
+    Browser -->|"download (presigned URL)"| Files[("S3 storage")]
+    API -->|original file| Files
+    API -->|job record| DB[("PostgreSQL")]
+    API -->|job ID| Queue[("Redis queue")]
+    Queue -->|next job| Worker["Background workers"]
+    Worker <-->|original in, copy out| Files
+    Worker -->|status, history| DB
+```
+
+The API and the workers run in one Go process. An upload is stored, recorded as a job and queued, so the request returns without waiting for the conversion. The browser then checks the job's status until the copy is ready.
+
+- **PostgreSQL is the source of truth; Redis only holds job IDs.** If Redis loses its data, the queue is rebuilt from the job records.
+- **A crash doesn't lose a job.** A worker renews a lease on its job every 20 seconds. If the server dies, another one takes the job over once the lease is two minutes old. A job gets at most two attempts, so a file that crashes the server isn't retried forever.
+- **Deploys don't waste work.** On shutdown, a running job goes back to the queue without using up an attempt.
+- **Files stay private.** Downloads go straight from storage through URLs that expire after an hour, and only for the session that owns the job. Stored files are deleted after 24 hours.
+
 ## Project structure
 
 ```
@@ -61,7 +82,7 @@ goMorph/
 │   │   ├── lib/             # API client, formats and helpers
 │   │   └── pages/           # Home, history and 404
 │   └── package.json
-├── docs/screenshots/        # Demo card and screenshots
+├── docs/screenshots/        # Demo card, and the original design in before/
 └── docker-compose.yml       # Backend, PostgreSQL and Redis
 ```
 
